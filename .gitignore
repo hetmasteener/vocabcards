@@ -1,0 +1,23 @@
+# Generated outputs
+*.pptx
+
+# Original full-res images (kept locally, not in repo)
+images_orig/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Environment / secrets
+.env
+*.env
+
+# Claude Code
+.claude/
+
+# OS
+.DS_Store
+Thumbs.db
