@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Build vocabcards v2.0 static JS bundles from curated lexicon shards or JSON.
+
+Sources (default build):
+  - words.txt                       Canonical ordered list of 1,263 NFC headwords
+  - data/shards/shard_1..8.json     Optional 8 lexical shards -> data/lexicon.json
+  - data/shards/clean_imgs_1..4.json Optional 4 visual manifests -> data/clean_images.json
+  - data/lexicon.json               Single source of truth (ordered JSON array)
+  - data/clean_images.json          Verified text-free 16:9 800x450 WebP manifest
+  - images/<word>.webp              Inspected live via Pillow for imgKind
+
+Outputs (written atomically via temp file + os.replace, UTF-8 no BOM, LF):
+  - data/lexicon.json               Only rewritten when merging shard_1..8.json
+  - data/clean_images.json          Only rewritten when merging clean_imgs_1..4.json
+  - definitions.js                  const WORDS = ...;\nconst DEFINITIONS = ...;\n
+  - sentences.js                    const SENTENCES = ...;\n
+  - enrichments.js                  const ENRICHMENTS = ...;\n (compact JSON)
+
+Flags:
+  --check           Verify emitted JS files match data/ + images/ byte-for-byte
+                    without modifying any file.
+  --cleanup-shards  Remove data/inputs/ and data/shards/ after a verified build.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, UnidentifiedImageError
+
+ROOT = Path(__file__).resolve().parent.parent
+WORDS_FILE = ROOT / "words.txt"
+DATA_DIR = ROOT / "data"
+INPUTS_DIR = DATA_DIR / "inputs"
+SHARDS_DIR = DATA_DIR / "shards"
+LEXICON_FILE = DATA_DIR / "lexicon.json"
+CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
+IMAGES_DIR = ROOT / "images"
+
+DEFINITIONS_JS = ROOT / "definitions.js"
+SENTENCES_JS = ROOT / "sentences.js"
+ENRICHMENTS_JS = ROOT / "enrichments.js"
+
+LEX_SHARD_COUNT = 8
+IMG_SHARD_COUNT = 4
+CLEAN_SIZE = (800, 450)
+
+CORE_KEYS = (
+    "word",
+    "pos",
+    "ipa",
+    "tone",
+    "def",
+    "collocation",
+    "synonyms",
+    "vi",
+    "vi_tip",
+    "s_global",
+    "s_viet",
+)
+OPTIONAL_LEX_KEYS = ("ttsText", "matchForms")
+BUILD_DERIVED_KEYS = ("cleanImg", "imgKind", "sceneCaption")
+
+
+def load_words() -> list[str]:
+    if not WORDS_FILE.exists():
+        raise FileNotFoundError(f"Missing {WORDS_FILE}")
+    raw = WORDS_FILE.read_text(encoding="utf-8")
+    words = [line.strip() for line in raw.splitlines() if line.strip()]
+    if not words:
+        raise ValueError("words.txt is empty")
+    seen: set[str] = set()
+    for idx, w in enumerate(words):
+        if not unicodedata.is_normalized("NFC", w):
+            raise ValueError(f"words.txt[{idx}] is not NFC-normalized: {w!r}")
+        if w in seen:
+            raise ValueError(f"Duplicate entry in words.txt: {w!r}")
+        seen.add(w)
+    return words
+
+
+def load_json_strict(path: Path) -> Any:
+    text = path.read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+def atomic_write_text(path: Path, content: str) -> None:
+    """Atomically write UTF-8 (no BOM) LF text via temp file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(str(tmp_path), 0o644)
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def sanitize_lexicon_entry(entry: Any, idx: int) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise ValueError(f"Lexicon entry [{idx}] must be an object, got {type(entry).__name__}")
+    for key in CORE_KEYS:
+        if key not in entry:
+            raise ValueError(f"Lexicon entry [{idx}] ({entry.get('word')!r}) missing core key {key!r}")
+    for key in BUILD_DERIVED_KEYS:
+        if key in entry:
+            raise ValueError(
+                f"Lexicon entry [{idx}] ({entry.get('word')!r}) must not contain build-derived key {key!r}; "
+                "those belong only in enrichments.js"
+            )
+    cleaned: dict[str, Any] = {k: entry[k] for k in CORE_KEYS}
+    for opt in OPTIONAL_LEX_KEYS:
+        val = entry.get(opt)
+        if opt == "ttsText" and isinstance(val, str) and val.strip():
+            cleaned[opt] = val
+        elif opt == "matchForms" and isinstance(val, list) and len(val) > 0:
+            cleaned[opt] = val
+        elif val is not None and val != "" and val != []:
+            raise ValueError(
+                f"Lexicon entry [{idx}] ({entry.get('word')!r}) has invalid optional {opt!r}: {val!r}"
+            )
+    extra = set(entry.keys()) - set(CORE_KEYS) - set(OPTIONAL_LEX_KEYS)
+    if extra:
+        raise ValueError(
+            f"Lexicon entry [{idx}] ({entry.get('word')!r}) has unexpected keys: {sorted(extra)}"
+        )
+    return cleaned
+
+
+def validate_lexicon_order(entries: Any, words: list[str], source: str) -> list[dict[str, Any]]:
+    if not isinstance(entries, list):
+        raise ValueError(f"{source} must be a JSON array, got {type(entries).__name__}")
+    cleaned = [sanitize_lexicon_entry(e, i) for i, e in enumerate(entries)]
+    lex_words = [e["word"] for e in cleaned]
+    if lex_words != words:
+        missing = [w for w in words if w not in set(lex_words)]
+        extra = [w for w in lex_words if w not in set(words)]
+        first_mismatch = None
+        for i in range(min(len(words), len(lex_words))):
+            if words[i] != lex_words[i]:
+                first_mismatch = (i, words[i], lex_words[i])
+                break
+        raise ValueError(
+            f"{source} word parity/order mismatch vs words.txt "
+            f"(got {len(lex_words)}, expected {len(words)}, "
+            f"missing={missing[:5]}, extra={extra[:5]}, first_mismatch={first_mismatch})"
+        )
+    return cleaned
+
+
+def normalize_clean_images_manifest(raw: Any, word_set: set[str], source: str) -> dict[str, str]:
+    manifest: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if not isinstance(k, str):
+                raise ValueError(f"{source} key must be string, got {k!r}")
+            if k not in word_set:
+                raise ValueError(f"{source} contains unknown word not in words.txt: {k!r}")
+            if isinstance(v, str):
+                manifest[k] = v.strip()
+            elif isinstance(v, dict):
+                caption = v.get("sceneCaption", "")
+                if not isinstance(caption, str):
+                    raise ValueError(f"{source}[{k!r}].sceneCaption must be string")
+                manifest[k] = caption.strip()
+            elif v is True or v is None:
+                manifest[k] = ""
+            else:
+                raise ValueError(f"{source}[{k!r}] has unsupported value type {type(v).__name__}")
+    elif isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, str) or item not in word_set:
+                raise ValueError(f"{source} contains invalid word entry: {item!r}")
+            manifest[item] = ""
+    else:
+        raise ValueError(f"{source} must be a JSON object or array, got {type(raw).__name__}")
+    return manifest
+
+
+def merge_lex_shards(words: list[str]) -> tuple[list[dict[str, Any]], bool]:
+    shard_paths = [SHARDS_DIR / f"shard_{i}.json" for i in range(1, LEX_SHARD_COUNT + 1)]
+    existing = [p for p in shard_paths if p.exists()]
+    if not existing:
+        return [], False
+    if len(existing) != LEX_SHARD_COUNT:
+        missing = [p.name for p in shard_paths if not p.exists()]
+        raise FileNotFoundError(f"Incomplete lexical shards in {SHARDS_DIR}; missing: {missing}")
+
+    merged: list[dict[str, Any]] = []
+    for p in shard_paths:
+        part = load_json_strict(p)
+        if not isinstance(part, list):
+            raise ValueError(f"{p} must be a JSON array")
+        merged.extend(part)
+    validated = validate_lexicon_order(merged, words, f"shard_1..{LEX_SHARD_COUNT}.json")
+    return validated, True
+
+
+def merge_clean_img_shards(words: list[str]) -> tuple[dict[str, str], bool]:
+    shard_paths = [SHARDS_DIR / f"clean_imgs_{i}.json" for i in range(1, IMG_SHARD_COUNT + 1)]
+    existing = [p for p in shard_paths if p.exists()]
+    if not existing:
+        return {}, False
+    if len(existing) != IMG_SHARD_COUNT:
+        missing = [p.name for p in shard_paths if not p.exists()]
+        raise FileNotFoundError(f"Incomplete clean image shards in {SHARDS_DIR}; missing: {missing}")
+
+    word_set = set(words)
+    merged: dict[str, str] = {}
+    for p in shard_paths:
+        part = normalize_clean_images_manifest(load_json_strict(p), word_set, str(p))
+        for k, v in part.items():
+            if k in merged:
+                raise ValueError(f"Duplicate key {k!r} across clean_imgs shards")
+            merged[k] = v
+    # Preserve canonical words.txt order for deterministic JSON output.
+    ordered = {w: merged[w] for w in words if w in merged}
+    return ordered, True
+
+
+def inspect_image(word: str, clean_manifest: dict[str, str]) -> tuple[bool, str, str]:
+    """Return (cleanImg, imgKind, sceneCaption) for words.txt headword."""
+    img_path = IMAGES_DIR / f"{word}.webp"
+    if not img_path.exists() or img_path.stat().st_size == 0:
+        if word in clean_manifest:
+            print(
+                f"WARNING: {word!r} listed in clean_images.json but {img_path.name} missing or 0B",
+                file=sys.stderr,
+            )
+        return False, "missing", ""
+
+    try:
+        with Image.open(img_path) as img:
+            fmt = img.format
+            w, h = img.size
+    except (UnidentifiedImageError, OSError) as exc:
+        print(f"WARNING: {img_path.name} unreadable via Pillow: {exc}", file=sys.stderr)
+        return False, "missing", ""
+
+    if h <= 0 or w <= 0:
+        return False, "missing", ""
+
+    if word in clean_manifest and fmt == "WEBP" and (w, h) == CLEAN_SIZE:
+        return True, "clean", clean_manifest[word]
+
+    if word in clean_manifest:
+        print(
+            f"WARNING: {word!r} listed in clean_images.json but {img_path.name} is {fmt} {w}x{h} "
+            f"(expected WEBP {CLEAN_SIZE[0]}x{CLEAN_SIZE[1]}); marking non-clean",
+            file=sys.stderr,
+        )
+
+    ratio = w / h
+    if ratio >= 1.25:
+        return False, "wide", ""
+    if ratio >= 0.85:
+        return False, "square", ""
+    return False, "portrait", ""
+
+
+def render_outputs(
+    words: list[str],
+    lexicon: list[dict[str, Any]],
+    clean_manifest: dict[str, str],
+) -> tuple[str, str, str, dict[str, int]]:
+    definitions: dict[str, str] = {}
+    sentences: dict[str, list[str]] = {}
+    enrichments: dict[str, dict[str, Any]] = {}
+    kind_counts: dict[str, int] = {"clean": 0, "wide": 0, "square": 0, "portrait": 0, "missing": 0}
+
+    for entry in lexicon:
+        w = entry["word"]
+        definitions[w] = entry["def"]
+        sentences[w] = [entry["s_global"], entry["s_viet"]]
+
+        clean_img, img_kind, scene_caption = inspect_image(w, clean_manifest)
+        kind_counts[img_kind] = kind_counts.get(img_kind, 0) + 1
+
+        meta: dict[str, Any] = {
+            "pos": entry["pos"],
+            "ipa": entry["ipa"],
+            "tone": entry["tone"],
+            "collocation": entry["collocation"],
+            "synonyms": entry["synonyms"],
+            "vi": entry["vi"],
+            "vi_tip": entry["vi_tip"],
+            "cleanImg": clean_img,
+            "imgKind": img_kind,
+        }
+        if clean_img and scene_caption:
+            meta["sceneCaption"] = scene_caption
+        if entry.get("ttsText"):
+            meta["ttsText"] = entry["ttsText"]
+        if entry.get("matchForms"):
+            meta["matchForms"] = entry["matchForms"]
+        enrichments[w] = meta
+
+    definitions_js = (
+        f"const WORDS = {json.dumps(words, indent=2, ensure_ascii=False)};\n"
+        f"const DEFINITIONS = {json.dumps(definitions, indent=2, ensure_ascii=False)};\n"
+    )
+    sentences_js = (
+        f"const SENTENCES = {json.dumps(sentences, indent=2, ensure_ascii=False)};\n"
+    )
+    enrichments_js = (
+        f"const ENRICHMENTS = {json.dumps(enrichments, separators=(',', ':'), ensure_ascii=False)};\n"
+    )
+    return definitions_js, sentences_js, enrichments_js, kind_counts
+
+
+def check_outputs(expected: dict[Path, str]) -> int:
+    mismatches = 0
+    for path, expected_text in expected.items():
+        if not path.exists():
+            print(f"[FAIL] Missing emitted file: {path.relative_to(ROOT)}", file=sys.stderr)
+            mismatches += 1
+            continue
+        actual_bytes = path.read_bytes()
+        expected_bytes = expected_text.encode("utf-8")
+        if actual_bytes != expected_bytes:
+            print(
+                f"[FAIL] Drift detected in {path.relative_to(ROOT)} "
+                f"(disk={len(actual_bytes)} B, expected={len(expected_bytes)} B)",
+                file=sys.stderr,
+            )
+            mismatches += 1
+    if mismatches:
+        print("Run `python3 scripts/build_dataset.py` to regenerate.", file=sys.stderr)
+        return 1
+    print("[PASS] All emitted JS files match data/lexicon.json + data/clean_images.json + images/ byte-for-byte.")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build vocabcards v2.0 JS bundles.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify emitted JS files match data/ + images/ byte-for-byte without writing.",
+    )
+    parser.add_argument(
+        "--cleanup-shards",
+        action="store_true",
+        help="Remove data/inputs/ and data/shards/ after a verified build.",
+    )
+    args = parser.parse_args()
+
+    if args.check and args.cleanup_shards:
+        parser.error("--check cannot be combined with --cleanup-shards")
+
+    words = load_words()
+    word_set = set(words)
+
+    if args.check:
+        if not LEXICON_FILE.exists():
+            print(f"[FAIL] Missing {LEXICON_FILE.relative_to(ROOT)}", file=sys.stderr)
+            return 1
+        lexicon = validate_lexicon_order(load_json_strict(LEXICON_FILE), words, str(LEXICON_FILE.relative_to(ROOT)))
+        clean_manifest = (
+            normalize_clean_images_manifest(load_json_strict(CLEAN_IMAGES_FILE), word_set, str(CLEAN_IMAGES_FILE.relative_to(ROOT)))
+            if CLEAN_IMAGES_FILE.exists()
+            else {}
+        )
+        defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest)
+        print(f"imgKind counts: {kind_counts}")
+        return check_outputs({
+            DEFINITIONS_JS: defs_js,
+            SENTENCES_JS: sents_js,
+            ENRICHMENTS_JS: enrich_js,
+        })
+
+    # Build mode: merge shards when present, otherwise load canonical data/*.json.
+    merged_lex, used_lex_shards = merge_lex_shards(words)
+    if used_lex_shards:
+        lexicon = merged_lex
+        lex_text = json.dumps(lexicon, indent=2, ensure_ascii=False) + "\n"
+        atomic_write_text(LEXICON_FILE, lex_text)
+        print(f"Merged shard_1..{LEX_SHARD_COUNT}.json -> {LEXICON_FILE.relative_to(ROOT)} ({len(lexicon)} entries)")
+    else:
+        if not LEXICON_FILE.exists():
+            print(
+                f"Error: neither data/shards/shard_1..{LEX_SHARD_COUNT}.json nor {LEXICON_FILE.relative_to(ROOT)} exists.",
+                file=sys.stderr,
+            )
+            return 1
+        lexicon = validate_lexicon_order(load_json_strict(LEXICON_FILE), words, str(LEXICON_FILE.relative_to(ROOT)))
+        print(f"Loaded existing {LEXICON_FILE.relative_to(ROOT)} ({len(lexicon)} entries)")
+
+    merged_clean, used_img_shards = merge_clean_img_shards(words)
+    if used_img_shards:
+        clean_manifest = merged_clean
+        clean_text = json.dumps(clean_manifest, indent=2, ensure_ascii=False) + "\n"
+        atomic_write_text(CLEAN_IMAGES_FILE, clean_text)
+        print(
+            f"Merged clean_imgs_1..{IMG_SHARD_COUNT}.json -> {CLEAN_IMAGES_FILE.relative_to(ROOT)} "
+            f"({len(clean_manifest)} entries)"
+        )
+    elif CLEAN_IMAGES_FILE.exists():
+        clean_manifest = normalize_clean_images_manifest(
+            load_json_strict(CLEAN_IMAGES_FILE), word_set, str(CLEAN_IMAGES_FILE.relative_to(ROOT))
+        )
+        print(f"Loaded existing {CLEAN_IMAGES_FILE.relative_to(ROOT)} ({len(clean_manifest)} entries)")
+    else:
+        clean_manifest = {}
+        print("No clean_imgs shards or data/clean_images.json found; defaulting cleanImg=false")
+
+    defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest)
+    outputs = {
+        DEFINITIONS_JS: defs_js,
+        SENTENCES_JS: sents_js,
+        ENRICHMENTS_JS: enrich_js,
+    }
+    for path, content in outputs.items():
+        atomic_write_text(path, content)
+        print(f"Wrote {path.relative_to(ROOT)} ({len(content.encode('utf-8')):,} B)")
+
+    print(f"imgKind counts: {kind_counts}")
+
+    # Verify byte-for-byte before allowing shard cleanup.
+    if check_outputs(outputs) != 0:
+        return 1
+
+    if args.cleanup_shards:
+        if kind_counts.get("missing", 0) > 0:
+            print(
+                f"Refusing --cleanup-shards while {kind_counts['missing']} images are missing/unreadable.",
+                file=sys.stderr,
+            )
+            return 1
+        for d in (INPUTS_DIR, SHARDS_DIR):
+            if d.exists():
+                shutil.rmtree(d)
+                print(f"Removed {d.relative_to(ROOT)}/")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

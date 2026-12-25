@@ -1,5 +1,12 @@
 # Generated outputs
 *.pptx
+vocab.csv
+
+# Build intermediates and temporary files
+data/inputs/
+data/shards/
+data/clean_images.tmp*
+*.tmp
 
 # Original full-res images (kept locally, not in repo)
 images_orig/
