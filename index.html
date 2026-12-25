@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vocab Flashcards</title>
+<script src="definitions.js"></script>
+<script src="sentences.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --card-w: 380px;
+  --card-h: 500px;
+}
+
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: #0f0f1a;
+  color: #fff;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 16px 40px;
+  gap: 20px;
+}
+
+header {
+  width: 100%;
+  max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+h1 { font-size: 1.3rem; letter-spacing: 0.05em; color: #ccc; }
+
+.stats { font-size: 0.85rem; color: #888; }
+
+.progress-track {
+  height: 6px;
+  background: #2a2a3e;
+  border-radius: 99px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #a78bfa, #ec4899);
+  transition: width 0.4s ease;
+}
+
+.mode-row {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.mode-btn {
+  font-size: 0.75rem;
+  padding: 3px 10px;
+  border-radius: 99px;
+  border: 1px solid #444;
+  background: transparent;
+  color: #aaa;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.mode-btn.active {
+  background: #a78bfa;
+  border-color: #a78bfa;
+  color: #fff;
+}
+
+/* ── Card ── */
+.scene {
+  perspective: 1200px;
+}
+
+.card {
+  width: var(--card-w);
+  height: var(--card-h);
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(.4,0,.2,1);
+  cursor: pointer;
+}
+.card.flipped { transform: rotateY(180deg); }
+
+.card-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  backface-visibility: hidden;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+}
+
+/* Front */
+.card-front {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 32px;
+}
+
+.word {
+  font-size: 2.8rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-align: center;
+  text-shadow: 0 2px 12px rgba(0,0,0,0.3);
+}
+
+.tts-btn {
+  background: rgba(255,255,255,0.15);
+  border: none;
+  border-radius: 50%;
+  width: 52px;
+  height: 52px;
+  font-size: 1.5rem;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+  backdrop-filter: blur(4px);
+}
+.tts-btn:hover { background: rgba(255,255,255,0.25); transform: scale(1.1); }
+.tts-btn:active { transform: scale(0.95); }
+
+.flip-hint {
+  position: absolute;
+  bottom: 16px;
+  font-size: 0.75rem;
+  color: rgba(255,255,255,0.5);
+}
+
+/* Back */
+.card-back {
+  transform: rotateY(180deg);
+  background: #1a1a2e;
+  display: flex;
+  flex-direction: column;
+}
+
+.card-image-wrap {
+  position: relative;
+  width: 100%;
+  height: 200px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.card-image-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.img-fallback {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+.card-back-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.back-word {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #e0d7ff;
+}
+
+.definition {
+  font-size: 0.95rem;
+  line-height: 1.55;
+  color: #c0b8d8;
+  overflow: auto;
+  flex: 1;
+}
+
+.no-def { color: #666; font-style: italic; font-size: 0.9rem; }
+
+.sentences {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+.sentence {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: #9d93b8;
+  font-style: italic;
+}
+.sentence::before { content: '"'; }
+.sentence::after  { content: '"'; }
+
+/* Controls */
+.controls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.nav-btn {
+  background: #2a2a3e;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 22px;
+  color: #ccc;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+}
+.nav-btn:hover { background: #3a3a55; }
+.nav-btn:active { transform: scale(0.96); }
+.nav-btn:disabled { opacity: 0.3; cursor: default; }
+
+.flip-main-btn {
+  background: linear-gradient(135deg, #a78bfa, #ec4899);
+  border: none;
+  border-radius: 12px;
+  padding: 12px 28px;
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s, transform 0.1s;
+}
+.flip-main-btn:hover { opacity: 0.9; }
+.flip-main-btn:active { transform: scale(0.96); }
+
+.learning-controls {
+  display: flex;
+  gap: 12px;
+}
+
+.know-btn, .again-btn {
+  border: none;
+  border-radius: 12px;
+  padding: 10px 24px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s, transform 0.1s;
+}
+.know-btn  { background: #22c55e; color: #fff; }
+.again-btn { background: #f59e0b; color: #fff; }
+.know-btn:hover, .again-btn:hover { opacity: 0.85; }
+.know-btn:active, .again-btn:active { transform: scale(0.96); }
+
+.shortcuts {
+  font-size: 0.72rem;
+  color: #555;
+  text-align: center;
+  line-height: 1.6;
+}
+
+/* No definition state */
+.empty-state {
+  color: #555;
+  font-size: 0.9rem;
+  text-align: center;
+  padding: 40px;
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title-row">
+    <h1>Vocab Flashcards</h1>
+    <span class="stats" id="stats"></span>
+  </div>
+  <div class="progress-track">
+    <div class="progress-fill" id="progress-fill"></div>
+  </div>
+  <div class="mode-row">
+    <button class="mode-btn active" id="mode-all"   onclick="setMode('all')">All words</button>
+    <button class="mode-btn"        id="mode-learn" onclick="setMode('learning')">Still learning</button>
+    <button class="mode-btn"        id="mode-rand"  onclick="shuffle()">Shuffle</button>
+  </div>
+</header>
+
+<div class="scene">
+  <div class="card" id="card" onclick="flip()">
+    <!-- Front -->
+    <div class="card-face card-front" id="card-front">
+      <div class="word" id="word-display"></div>
+      <button class="tts-btn" id="tts-btn" onclick="event.stopPropagation(); speak()">🔊</button>
+      <span class="flip-hint">click to reveal</span>
+    </div>
+    <!-- Back -->
+    <div class="card-face card-back" id="card-back">
+      <div class="card-image-wrap">
+        <img id="card-img" alt="" onerror="imgError(this)">
+        <div class="img-fallback" id="img-fallback"></div>
+      </div>
+      <div class="card-back-content">
+        <div class="back-word" id="back-word"></div>
+        <div class="definition" id="definition"></div>
+        <div class="sentences" id="sentences"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="nav-btn" id="prev-btn" onclick="navigate(-1)">← Prev</button>
+  <button class="flip-main-btn" onclick="flip()">Flip</button>
+  <button class="nav-btn" id="next-btn" onclick="navigate(1)">Next →</button>
+</div>
+
+<div class="learning-controls">
+  <button class="know-btn"  onclick="markKnown()">✓ Know it</button>
+  <button class="again-btn" onclick="markLearning()">↺ Still learning</button>
+</div>
+
+<div class="shortcuts">
+  Space = flip &nbsp;·&nbsp; ← → = navigate &nbsp;·&nbsp; K = know it &nbsp;·&nbsp; L = still learning &nbsp;·&nbsp; S = speak
+</div>
+
+<script>
+// ── Data ──────────────────────────────────────────────────────────────────
+if (typeof WORDS === 'undefined' || typeof DEFINITIONS === 'undefined') {
+  document.body.innerHTML = `
+    <div class="empty-state">
+      <p><strong>definitions.js not found.</strong></p>
+      <p>Run <code>python3 fetch_definitions.py</code> first.</p>
+    </div>`;
+  throw new Error('definitions.js not loaded');
+}
+
+// ── State ─────────────────────────────────────────────────────────────────
+const LS_KNOWN   = 'vocab_known';
+const LS_INDEX   = 'vocab_index';
+const LS_QUEUE   = 'vocab_queue';
+
+let queue   = loadQueue();
+let idx     = clamp(loadIndex(), 0, queue.length - 1);
+let isFlipped = false;
+let mode    = 'all';
+let known   = new Set(JSON.parse(localStorage.getItem(LS_KNOWN) || '[]'));
+
+function loadQueue() {
+  const saved = localStorage.getItem(LS_QUEUE);
+  if (saved) {
+    const q = JSON.parse(saved);
+    // Validate: must be subset of WORDS
+    if (q.every(w => DEFINITIONS.hasOwnProperty(w))) return q;
+  }
+  return [...WORDS];
+}
+
+function saveQueue() { localStorage.setItem(LS_QUEUE, JSON.stringify(queue)); }
+function loadIndex() { return parseInt(localStorage.getItem(LS_INDEX) || '0', 10); }
+function saveIndex() { localStorage.setItem(LS_INDEX, String(idx)); }
+function saveKnown() { localStorage.setItem(LS_KNOWN, JSON.stringify([...known])); }
+function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
+
+// ── Color helpers ─────────────────────────────────────────────────────────
+function wordHash(word) {
+  let h = 0;
+  for (const c of word) h = Math.imul(h * 31 + c.charCodeAt(0), 1);
+  return Math.abs(h);
+}
+
+function wordGradient(word) {
+  const h = wordHash(word);
+  const h1 =  h       % 360;
+  const h2 = (h1 + 55) % 360;
+  return `linear-gradient(135deg, hsl(${h1},72%,52%), hsl(${h2},80%,42%))`;
+}
+
+// ── Render ────────────────────────────────────────────────────────────────
+function render() {
+  if (!queue.length) {
+    document.getElementById('word-display').textContent = '—';
+    document.getElementById('definition').textContent = 'No words in this set.';
+    return;
+  }
+
+  const word = queue[idx];
+  const defn = DEFINITIONS[word];
+  const grad = wordGradient(word);
+
+  // Front
+  document.getElementById('word-display').textContent = word;
+  document.getElementById('card-front').style.background = grad;
+
+  // Back
+  document.getElementById('back-word').textContent = word;
+  document.getElementById('definition').innerHTML = defn
+    ? defn
+    : '<span class="no-def">No definition found</span>';
+
+  // Sentences
+  const sentsEl = document.getElementById('sentences');
+  const sents = (typeof SENTENCES !== 'undefined') ? SENTENCES[word] : null;
+  if (sents && sents.length) {
+    sentsEl.innerHTML = sents.map(s => `<div class="sentence">${s}</div>`).join('');
+    sentsEl.style.display = 'flex';
+  } else {
+    sentsEl.innerHTML = '';
+    sentsEl.style.display = 'none';
+  }
+
+  // Image
+  const img = document.getElementById('card-img');
+  const fallback = document.getElementById('img-fallback');
+  fallback.style.display = 'none';
+  img.style.display = 'block';
+  img.src = `images/${word}.webp`;
+
+  // Unflip when navigating
+  if (isFlipped) {
+    document.getElementById('card').classList.remove('flipped');
+    isFlipped = false;
+  }
+
+  updateUI();
+}
+
+function updateUI() {
+  const total = queue.length;
+  const knownInQueue = queue.filter(w => known.has(w)).length;
+
+  document.getElementById('stats').textContent =
+    `${idx + 1} / ${total}  ·  ${knownInQueue} known`;
+  document.getElementById('progress-fill').style.width =
+    `${total ? ((idx + 1) / total * 100) : 0}%`;
+  document.getElementById('prev-btn').disabled = idx === 0;
+  document.getElementById('next-btn').disabled = idx === queue.length - 1;
+}
+
+function imgError(img) {
+  img.style.display = 'none';
+  const fallback = document.getElementById('img-fallback');
+  fallback.style.background = wordGradient(queue[idx]);
+  fallback.style.display = 'block';
+}
+
+// ── Actions ───────────────────────────────────────────────────────────────
+function flip() {
+  isFlipped = !isFlipped;
+  document.getElementById('card').classList.toggle('flipped', isFlipped);
+}
+
+function navigate(dir) {
+  idx = clamp(idx + dir, 0, queue.length - 1);
+  saveIndex();
+  render();
+}
+
+function speak() {
+  if (!queue.length) return;
+  const utt = new SpeechSynthesisUtterance(queue[idx]);
+  utt.lang = 'en-US';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(utt);
+}
+
+function markKnown() {
+  if (!queue.length) return;
+  known.add(queue[idx]);
+  saveKnown();
+  if (mode === 'learning') {
+    queue.splice(idx, 1);
+    saveQueue();
+    idx = clamp(idx, 0, queue.length - 1);
+  }
+  updateUI();
+  if (idx < queue.length - 1) navigate(1);
+}
+
+function markLearning() {
+  if (!queue.length) return;
+  known.delete(queue[idx]);
+  saveKnown();
+  updateUI();
+  if (idx < queue.length - 1) navigate(1);
+}
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('mode-all').classList.toggle('active',   m === 'all');
+  document.getElementById('mode-learn').classList.toggle('active', m === 'learning');
+
+  if (m === 'all') {
+    queue = [...WORDS];
+  } else {
+    queue = WORDS.filter(w => !known.has(w));
+    if (!queue.length) queue = [...WORDS]; // fallback if all known
+  }
+  saveQueue();
+  idx = 0;
+  saveIndex();
+  render();
+}
+
+function shuffle() {
+  for (let i = queue.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [queue[i], queue[j]] = [queue[j], queue[i]];
+  }
+  saveQueue();
+  idx = 0;
+  saveIndex();
+  render();
+}
+
+// ── Keyboard ──────────────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  switch (e.key) {
+    case ' ':          e.preventDefault(); flip();          break;
+    case 'ArrowRight': navigate(1);                         break;
+    case 'ArrowLeft':  navigate(-1);                        break;
+    case 'k': case 'K': markKnown();                        break;
+    case 'l': case 'L': markLearning();                     break;
+    case 's': case 'S': speak();                            break;
+  }
+});
+
+// ── Init ──────────────────────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
