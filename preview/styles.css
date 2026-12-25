@@ -48,7 +48,7 @@
 
   /* Typography */
   --font-display: 'Fraunces', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Radii & Layout */
@@ -1232,7 +1232,20 @@ mark.hl {
   margin: 0;
   font-size: 0.96rem;
   font-weight: 600;
+  line-height: 1.55;
   color: var(--ink);
+}
+
+.vi-gloss:lang(hi),
+.vi-tip:lang(hi) {
+  font-family: 'Noto Sans Devanagari', var(--font-sans);
+  line-height: 1.68;
+}
+
+.vi-gloss:lang(zh-Hans),
+.vi-tip:lang(zh-Hans) {
+  font-family: 'Noto Sans SC', var(--font-sans);
+  line-height: 1.65;
 }
 
 .vi-tip {
@@ -1252,6 +1265,26 @@ mark.hl {
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-inset);
+}
+
+.preview-pack-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preview-pack-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--ink-muted);
 }
 
 /* Primary Buttons */
