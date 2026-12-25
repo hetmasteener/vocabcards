@@ -1,15 +1,19 @@
 # vocabcards
 
-A zero-build, offline-friendly static web application for active recall and spaced repetition of **1,263 advanced English (C1/C2, GRE, IELTS 7.5+)** vocabulary words — built as a calm *Warm Paper & Lacquer Editorial* study companion tailored for Vietnamese and global learners, with a multi-language cultural theme architecture ready for Hindi and Chinese expansion.
+A zero-build, offline-friendly static web application for active recall and spaced repetition of **1,263 advanced English (C1/C2, GRE, IELTS 7.5+)** vocabulary words — built as a calm *Warm Paper & Lacquer Editorial* study companion with live multi-language cultural theme packs for **Vietnamese** (full 1,263-card deck), **Hindi** (50-card preview), **Chinese** (50-card preview), and **Global English**.
 
-## Highlights (v2.1)
+## Highlights (v2.2)
 
 - **1,263 curated entries** with single primary `pos`, General American stress-marked `ipa`, connotation `tone`, idiomatic `collocation`, same-POS `synonyms`, cleaned B1–B2 definitions, dual diagnostic sentences (`s_global` + `s_viet`), and optional Vietnamese / *Từ Hán-Việt* scaffolding.
-- **Calmer v2.1 editorial interface**: slim 2-bar layout featuring **`Cards`**, **`Context Quiz`**, **`10-Word Sprint`**, and a dedicated **`About`** guide page, plus a collapsible **Deck options** tray (`Word order`, `Shuffle`, `New Art (46)` filter) so the study card sits right at eye level.
-- **Zero-build static architecture** (`index.html`, `styles.css`, `app.js` + generated `definitions.js`, `sentences.js`, `enrichments.js`). Runs cleanly from GitHub Pages, `python3 -m http.server`, or `file://`.
+- **Live Multi-Language Cultural Theme Packs** (`data/themes.json`, `data/packs/hi.json`, `data/packs/zh.json`, `theme_packs.js`, and `images/themes/{hi,zh}/`):
+  - **Vietnamese (`vi`, Active · 1,263 cards)** — full deck with *Từ Hán-Việt* register bridges and `Everyday Vietnam Example` sentences.
+  - **Hindi (`hi`, Preview · 50 cards)** — live 50-card starter pack with Devanagari (*हिन्दी*) glosses, *Tatsama* / Sanskrit-origin register tips, `Everyday India Example` sentences, and India-themed `800×450` editorial illustrations.
+  - **Chinese (`zh`, Preview · 50 cards)** — live 50-card starter pack with Simplified Chinese (*中文*) glosses, *Chengyu* / formal compound register tips, `Everyday China Example` sentences, and China-themed `800×450` editorial illustrations.
+  - **Global English (`global`, Active · 1,263 cards)** — English-only immersion with `Global Example` sentences and zero L1 scaffolding.
+- **Calmer editorial interface**: slim 2-bar layout featuring **`Cards`**, **`Context Quiz`**, **`10-Word Sprint`**, and a dedicated **`About`** guide page, plus a collapsible **Deck options** tray (`Word order`, `Shuffle`, artwork/pack filters) so the study card sits right at eye level.
+- **Zero-build static architecture** (`index.html`, `styles.css`, `app.js` + generated `definitions.js`, `sentences.js`, `enrichments.js`, `theme_packs.js`). Runs cleanly from GitHub Pages, `python3 -m http.server`, or `file://`.
 - **Published FSRS-6 default 21-parameter DSR scheduler** (`r = 0.90` target retention) persisted in `localStorage` with non-destructive v1 → v2 migration, `vocab_known` backward sync, cross-tab sync, and JSON export/import.
-- **46 upgraded text-free `800×450` editorial illustrations** — including **12 Vietnamese-themed editorial illustrations** (`adroit`, `abstemious`, `acerbic`, `macabre`, `abomination`, `grandstand`, `wanting`, `lurid`, `accumulate`, `abnegate`, `absolve`, `accede`) and replacements for legacy broken/portrait outliers (`lurid`, `macabre`, `risque`, `grandstand`, `wanting`). Build-time `imgKind` inspection suppresses un-upgraded legacy squares/portraits and safely masks burned-in labels on un-audited legacy widescreens.
-- **Multi-Language Cultural Theme Architecture** (`data/themes.json`, `images/themes/<theme>/`, and `--theme vi|hi|zh|global` in `generate_images.py`) — Vietnamese (`vi`) and Global English (`global`) active today, with Hindi (`hi`) and Chinese (`zh`) cultural packs ready to drop in cleanly.
+- **Text-free `800×450` editorial illustrations** — built across incremental Vietnamese editorial illustration waves plus dedicated 50-card Hindi (`images/themes/hi/`) and Chinese (`images/themes/zh/`) cultural illustration packs. Build-time Pillow `imgKind` inspection verifies every WebP and safely suppresses or masks any un-upgraded legacy artwork.
 
 ---
 
@@ -20,50 +24,51 @@ The redesign is grounded in peer-reviewed cognitive science, FSI/DLI intensive l
 - **Cognitive Science & SLA:** [`docs/research/01_cognitive_sla_scholar.md`](docs/research/01_cognitive_sla_scholar.md) — retrieval practice (`g = 0.50–0.74`), spacing vs. massing (Kornell 2009), published FSRS-6 adaptive spacing benchmark (`log loss 0.3661`, `AUC 0.6956` vs. SM-2 `0.616` / `0.6133`), Involvement Load Hypothesis *Evaluation* gains (Yanagisawa & Webb 2021/2022), Mayer's Redundancy/Coherence Principles, and Webb (2008) diagnostic context clues.
 - **FSI/DLI Intensive Pedagogy & Edtech:** [FSI/DLI Intensive Pedagogy & Edtech Research](docs/research/02_fsi_dli_cia_rosetta_duolingo.md) — FSI and DLI intensive pacing realities, high-frequency collocation chunks, shadowing (`1.0×` + `0.75×` slow TTS), anti-interference interleaving (Tinkham 1993/1997; Laufer 1988 look-alike interference), and non-punitive streak design.
 - **Vietnamese–English Contrastive Linguistics:** [`docs/research/03_vietnamese_learner_insights.md`](docs/research/03_vietnamese_learner_insights.md) — L1 glossing crossover (Yanagisawa et al. 2020; Hung & Hoang 2023), Sino-Vietnamese (*Từ Hán-Việt*) register alignment and false-friend hazards, analytic L1 inflection challenges, word stress, and English coda-cluster omission (`-ed`, `-s`, `CCC`).
-- **Specification & Design Reviews:** [`docs/PRD.md`](docs/PRD.md) (v1.1) and Round 1–2 reviews in [`docs/reviews/review_language_tl.md`](docs/reviews/review_language_tl.md), [`docs/reviews/review_polyglot_phd.md`](docs/reviews/review_polyglot_phd.md), and [`docs/reviews/review_duolingo_staff_eng.md`](docs/reviews/review_duolingo_staff_eng.md).
+- **Specification & Design Reviews:** [`docs/PRD.md`](docs/PRD.md) (v1.1) and design reviews in [`docs/reviews/review_language_tl.md`](docs/reviews/review_language_tl.md), [`docs/reviews/review_polyglot_phd.md`](docs/reviews/review_polyglot_phd.md), [`docs/reviews/review_duolingo_staff_eng.md`](docs/reviews/review_duolingo_staff_eng.md), and [`docs/reviews/ux_v2_review.md`](docs/reviews/ux_v2_review.md).
 
 ---
 
-## Vietnamese / *Từ Hán-Việt* Dual-Sentence Pedagogy
+## Multi-Language Cultural Theme Packs
+
+`vocabcards` separates cultural context, L1 meaning bridges, and themed illustrations into a declarative registry at [`data/themes.json`](data/themes.json), paired with pack JSON files in `data/packs/` and a compiled static JS bundle at `theme_packs.js`:
+
+| Theme ID | Language | Status | Pack Size | Meaning Bridge | Source & Bundle | Image Directory (Fallback) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `vi` | Vietnamese (*Tiếng Việt*) | **Active** | 1,263 cards | Hán-Việt | `data/lexicon.json` → `enrichments.js` | `images/themes/vi/` → `images/` |
+| `hi` | Hindi (*हिन्दी*) | **Preview** | 50 cards | Tatsama / Sanskrit-origin | `data/packs/hi.json` → `theme_packs.js` | `images/themes/hi/` → `images/` |
+| `zh` | Chinese (*中文*) | **Preview** | 50 cards | Chengyu / Formal Compound | `data/packs/zh.json` → `theme_packs.js` | `images/themes/zh/` → `images/` |
+| `global` | Global English | **Active** | 1,263 cards | — | `data/lexicon.json` | `images/` |
+
+### Dual-Sentence Pedagogy & Native Meaning Disclosure
 
 Every entry pairs **two distinct diagnostic English sentences** rather than replacing international context with localized examples:
 
 1. **`Global Example` (`s_global`)** — authentic academic, legal, scientific, or journalistic prose preserving international collocations.
-2. **`Everyday Vietnam Example` (`s_viet`)** — dignified modern Vietnamese and diaspora contexts spanning 6 pillars (tech/startups, university/research, family/intergenerational, monsoon/coastal climate adaptation, urban commerce/supply chains, contemporary arts/heritage), with **zero tourist clichés** (*phở*, *bánh mì*, *nón lá*, *cyclo*, *iced coffee*, *motorbike*, etc.).
+2. **Cultural Example (`Everyday Vietnam Example`, `Everyday India Example`, or `Everyday China Example`)** — dignified modern and heritage contexts (tech/engineering studios, universities, publishing, architecture, coastal/monsoon resilience, artisan workshops, family dynamics) with **zero tourist clichés**.
 
-### Vietnamese Meaning Disclosure (Settings + Card Back)
+In **Settings → Language & Cultural Theme**, learners switch live between Vietnamese, Hindi (50-card preview), Chinese (50-card preview), and English only (Global). **Native language meaning on card back** controls L1 disclosure across Vietnamese, Hindi, and Chinese:
 
-- **Show on tap *(default)*** — hides L1 pre-response and places a clear **`Show Vietnamese meaning · [V]`** button directly on the revealed card back and post-answer Context Quiz feedback so learners attempt English comprehension first.
-- **Always show** — reveals the concise Vietnamese gloss (`vi`) and optional learner tip (`vi_tip`) immediately after flipping or answering.
-- **Hide** — pure English immersion mode (also available via the **English only (Global)** theme in Settings).
+- **Show on tap *(default)*** — hides L1 pre-response and places a clear inline toggle (`Show Vietnamese / Hindi / Chinese meaning · [V]`) on the revealed card back and post-answer Context Quiz feedback so learners attempt English comprehension first.
+- **Always show** — reveals the concise native-script gloss (`Tiếng Việt`, `हिन्दी`, or `中文`) and optional register tip (*Hán-Việt*, *Tatsama*, or *Chengyu*) immediately after flipping or answering.
+- **Hide** — pure English immersion mode (also available via the **English only (Global)** theme).
 
-When a natural Sino-Vietnamese parallel helps, `vi_tip` uses *Quốc ngữ* only in the format `"Hán-Việt: <term> — <concise usage/valence note>."` (no unverified *Chữ Hán*, no forced compounds on native Anglo-Saxon words, and explicit warnings for false friends and polarity shifts).
+When `hi` or `zh` is selected, the 50 themed starter cards are prioritized at the front of the queue with a dedicated pack filter in **Deck options**, and search indexes Devanagari and Simplified Chinese glosses alongside English and diacritic-insensitive Vietnamese. On words outside a 50-card preview pack, the UI falls back cleanly to English global examples and default illustrations without leaking another language's text.
 
----
+### Pack Schema & Image Resolution
 
-## Multi-Language Cultural Theme Architecture
-
-`vocabcards` separates cultural context, L1 meaning bridges, and themed illustrations into a declarative registry at [`data/themes.json`](data/themes.json) so new language packs can be added without modifying pipeline or UI code:
-
-| Theme ID | Language | Status | Meaning Bridge | Image Directory (Fallback) |
-| :--- | :--- | :--- | :--- | :--- |
-| `vi` | Vietnamese (*Tiếng Việt*) | **Active** | Hán-Việt | `images/themes/vi/` → `images/` |
-| `global` | Global English | **Active** | — | `images/` |
-| `hi` | Hindi (*हिन्दी*) | Planned | Tatsama / Sanskrit-origin | `images/themes/hi/` → `images/` |
-| `zh` | Chinese (*中文*) | Planned | Chengyu / Formal Compound | `images/themes/zh/` → `images/` |
-
-- **Image Resolution & Zero-Bloat Overrides:** `scripts/build_dataset.py` scans `images/themes/<theme>/<word>.webp` and emits an optional `themeImgs` map in `enrichments.js` only for headwords that have theme-specific overrides. The web app checks `meta.themeImgs?.[activeTheme]` and falls back cleanly to `images/<word>.webp`.
-- **Themed Image Generation CLI:** `generate_images.py` reads cultural art-direction presets and anti-cliché rules directly from `data/themes.json` (with built-in fallbacks) via `--theme {vi,hi,zh,global}` and writes either to `images/` or to `images/themes/<theme>/` with `--themed-dir` (or any custom `--out-dir`).
-- **Art Direction Guardrails:** Every theme specifies dignified modern and heritage editorial scenes (e.g., Hanoi/Saigon studios and Bat Trang workshops for `vi`; Bengaluru labs, Delhi/Mumbai studios, and monsoon architecture for `hi`; Suzhou courtyards, Shanghai/Shenzhen studios, and Jingdezhen kilns for `zh`) with strict anti-cliché and zero-text rules.
+- **`data/packs/hi.json` & `data/packs/zh.json`:** Ordered JSON arrays of 50 curated entries (`word`, `gloss`, `tip`, `sentence`, and optional spoiler-free `sceneCaption`).
+- **`theme_packs.js`:** Compact static bundle (`const THEME_PACKS = { "hi": { "<word>": { "gloss", "tip", "sentence", "sceneCaption", "cleanImg" } }, "zh": { ... } };`) compiled atomically by `scripts/build_dataset.py` after verifying each `images/themes/<lang>/<word>.webp` via Pillow (`800×450` RGB WebP).
+- **`meta.themeImgs` in `enrichments.js`:** Populated automatically for every headword with a verified `images/themes/<theme>/<word>.webp` override (`{"hi": true, "zh": true}`), keeping `resolveImageUrl()` zero-bloat with automatic fallback to `images/<word>.webp`.
+- **Themed Image Generation CLI:** `generate_images.py` reads cultural art-direction presets and anti-cliché rules directly from `data/themes.json` via `--theme {vi,hi,zh,global}` and writes either to `images/` or to `images/themes/<theme>/` with `--themed-dir`.
 
 ---
 
 ## Study Modes & About Page
 
-1. **`Cards` (Dual-Code Flashcards)** — headword, `POS`, stress-marked GA `IPA`, `Listen` (`1.0×`) and `Slow` (`0.75×`) speech synthesis (`S` / `Shift+S`), optional hint (`H`, caps post-flip grade at `Hard`), clean illustration policy on card back, definition, collocation, synonyms, `Global Example` and `Everyday Vietnam Example` with `<mark class="hl">` highlighting and a single `Listen` button per sentence, inline Vietnamese meaning toggle, and 4-button FSRS-6 grading (`1 Again`, `2 Hard`, `3 Good`, `4 Easy`) with plain-English status badges (`New`, `Learning`, `Due today`, `Next in 3d`, `Mastered`). Collapsible **Deck options** hold word ordering, shuffle, and the `New Art (46)` filter.
-2. **`Context Quiz`** — alternates `Global Example` and `Everyday Vietnam Example` using a Unicode `/giu` lookbehind/lookahead blanker (`matchForms[]` + `a(n)` masking + leak assertion). Hides `tone` and `vi` pre-response; defaults to verified `clean` artwork only; picks 3 same-`pos`, same-`tone`, shape-aligned distractors deterministically (`FNV-1a → Mulberry32 → Fisher-Yates`). Hinting caps grading at `Hard`; `Easy` is disabled in recognition quiz questions.
+1. **`Cards` (Dual-Code Flashcards)** — headword, `POS`, stress-marked GA `IPA`, `Listen` (`1.0×`) and `Slow` (`0.75×`) speech synthesis (`S` / `Shift+S`), optional hint (`H`, caps post-flip grade at `Hard`), verified editorial illustration on card back, definition, collocation, synonyms, `Global Example` and active cultural example with `<mark class="hl">` highlighting and a single `Listen` button per sentence, inline native meaning toggle, and 4-button FSRS-6 grading (`1 Again`, `2 Hard`, `3 Good`, `4 Easy`) with plain-English status badges (`New`, `Learning`, `Due today`, `Next in 3d`, `Mastered`). Collapsible **Deck options** hold word ordering, shuffle, and artwork/theme-pack filters.
+2. **`Context Quiz`** — alternates `Global Example` and the active cultural example (`Everyday Vietnam / India / China Example`) using a Unicode `/giu` lookbehind/lookahead blanker (`matchForms[]` + `a(n)` masking + leak assertion). Hides `tone` and L1 gloss pre-response; defaults to verified `clean` artwork only; picks 3 same-`pos`, same-`tone`, shape-aligned distractors deterministically (`FNV-1a → Mulberry32 → Fisher-Yates`). Hinting caps grading at `Hard`; `Easy` is disabled in recognition quiz questions.
 3. **`10-Word Sprint`** — FSI/DLI-inspired 10-word active session combining due reviews with spaced new words under anti-interference filtering (no synonym overlap, 4-char prefix collisions, or `Levenshtein <= 2` look-alikes). Missed, `Hard`, or hinted items return for quick in-session practice without inflating long-term FSRS stability.
-4. **`About`** — calm editorial guide explaining the three study modes (with one-click launch buttons), Vietnamese support and planned Hindi/Chinese cultural themes, adaptive memory scheduling and rest-day streaks, artwork masking rules, and the full keyboard shortcut reference.
+4. **`About`** — calm editorial guide explaining the three study modes (with one-click launch buttons), live Vietnamese/Hindi/Chinese/Global cultural themes, adaptive memory scheduling and rest-day streaks, dynamic upgraded artwork counts, and the full keyboard shortcut reference.
 
 **Effort-Based Streaks:** Completing `1` 10-word Sprint or `15` spaced reviews logs the local calendar day (timezone-safe for UTC+7 `Asia/Ho_Chi_Minh`) with **2 automatic rolling rest days per 7-day window** — zero hearts, countdown timers, or fail-locks.
 
@@ -71,7 +76,7 @@ When a natural Sino-Vietnamese parallel helps, `vi_tip` uses *Quốc ngữ* only
 
 ## Keyboard Shortcuts
 
-All shortcuts ignore typing inside inputs/textareas/selects, active IME composition (`e.isComposing` / `keyCode === 229` for Vietnamese Telex/VNI), OS modifier combos (`Cmd`/`Ctrl`/`Alt`), and double-triggers on focused buttons.
+All shortcuts ignore typing inside inputs/textareas/selects, active IME composition (`e.isComposing` / `keyCode === 229` for Vietnamese Telex/VNI, Hindi, and Chinese IMEs), OS modifier combos (`Cmd`/`Ctrl`/`Alt`), and double-triggers on focused buttons.
 
 | Key | Action |
 | :--- | :--- |
@@ -79,11 +84,11 @@ All shortcuts ignore typing inside inputs/textareas/selects, active IME composit
 | `←` / `→` | Previous / next card (`Cards` mode) |
 | `1` – `4` | Grade card (`Again`/`Hard`/`Good`/`Easy`) on back, or choose Context Quiz option |
 | `H` | Toggle progressive hint (caps grade at `Hard`) |
-| `V` | Show/hide Vietnamese meaning on revealed card back or post-answer feedback |
-| `Shift+V` | Pre-answer Vietnamese hint in Context Quiz (caps grade at `Hard`) |
+| `V` | Show/hide native meaning (Vietnamese, Hindi, or Chinese) on revealed card back or post-answer feedback |
+| `Shift+V` | Pre-answer native hint in Context Quiz (caps grade at `Hard`) |
 | `S` / `Shift+S` | Play headword TTS at `1.0×` / slow rate (`0.75×` default) |
 | `A` / `Shift+A` | Play sentence TTS at `1.0×` / slow rate |
-| `/` | Focus diacritic-insensitive search (`phu du` matches `phù du`) |
+| `/` | Focus search (matches English, diacritic-insensitive Vietnamese, Devanagari, and Chinese glosses) |
 | `Esc` | Close modal → clear/blur search → collapse open hint |
 
 ---
@@ -102,13 +107,16 @@ Then open `http://localhost:8000` in your browser. Opening `index.html` directly
 
 ## Data Pipeline & Tooling
 
-`data/lexicon.json` (ordered JSON array of 1,263 entries), `data/clean_images.json`, and `data/themes.json` are the canonical sources of truth. Generated JS bundles (`definitions.js`, `sentences.js`, `enrichments.js`) are derived deterministically with Pillow image inspection.
+`data/lexicon.json` (ordered JSON array of 1,263 entries), `data/clean_images.json`, `data/themes.json`, and `data/packs/{hi,zh}.json` are the canonical sources of truth. Generated JS bundles (`definitions.js`, `sentences.js`, `enrichments.js`, `theme_packs.js`) are derived deterministically with Pillow image inspection and atomic `0644` UTF-8 (no BOM, LF) writes.
 
 ```bash
-# Build JS bundles (merges any data/shards/clean_imgs_*.json or vn_imgs_*.json into data/clean_images.json)
+# Build JS bundles + theme_packs.js:
+# - Merges data/shards/clean_imgs_*.json, vn_imgs_*.json, vn_wave*.json -> data/clean_images.json
+# - Merges data/shards/hi_imgs_*.json -> data/packs/hi.json & zh_imgs_*.json -> data/packs/zh.json
+# - Compiles definitions.js, sentences.js, enrichments.js (+ meta.themeImgs), and theme_packs.js
 python3 scripts/build_dataset.py
 
-# Verify emitted JS bundles match data/ and images/ byte-for-byte (no writes)
+# Verify all emitted JS bundles (including theme_packs.js) match data/ and images/ byte-for-byte
 python3 scripts/build_dataset.py --check
 
 # Remove temporary data/inputs/ and data/shards/ after a verified build
@@ -138,13 +146,13 @@ python3 generate_images.py --theme zh --themed-dir --dry-run --limit 3
 
 ## Automated Validation
 
-Run the full CI suite after modifying data, images, styles, docs, or app code:
+Run the full CI suite after modifying data, packs, images, styles, docs, or app code:
 
 ```bash
-# Core dataset, IPA, Han-Viet, anti-cliche, image/imgKind, themes.json, Node 22 blanker, and safety checks
+# Core dataset, IPA, Han-Viet, theme packs (hi/zh), images, Node 22 blanker, and safety checks
 python3 tests/validate_vocab.py
 
-# Full verification (adds build_dataset.py --check and export_csv.py smoke test)
+# Full verification (adds build_dataset.py --check incl. theme_packs.js and export_csv.py smoke test)
 python3 tests/validate_vocab.py --full
 ```
 
@@ -153,9 +161,10 @@ Key checks include:
 - Strict `json.loads()` parsing (zero trailing commas), LF line endings, UTF-8 without BOM, and bundle-size budget warning (`> 1.2 MB` raw / `> 360 KB` gz).
 - Zero dirty definitions (`; ;`, `[ant:`, GCIDE markers, truncations, unbalanced brackets, trailing author tags, `> 180` chars).
 - Strict GA IPA stress & coda checks, `pos`/`tone` enums, same-POS `synonyms` rules, and *Từ Hán-Việt* syntax / false-friend / no-*Chữ Hán* linter.
-- Dual-sentence word counts (`10–32`), expanded meta-definition ban regex (incl. `matchForms`), Vietnamese tourist-cliché ban regex, and Node 22 Unicode `/giu` blanker parity across all 2,526 sentences.
-- Pillow validation on all 1,263 `.webp` files (`0` `.png`, `0` 0-byte, `>= 44` verified `800×450` entries in `clean_images.json` — currently **46**, 100% `imgKind` and optional `themeImgs` parity).
-- Validation of `data/themes.json` schema and required cultural packs (`vi`, `hi`, `zh`, `global`).
+- Dual-sentence word counts (`10–32`), expanded meta-definition ban regex (incl. `matchForms`), cultural tourist-cliché ban regexes, and Node 22 Unicode `/giu` blanker parity across all 2,526 core sentences plus all Hindi & Chinese pack sentences.
+- Theme pack validation (`data/packs/hi.json`, `data/packs/zh.json`, `theme_packs.js`, `images/themes/{hi,zh}/*.webp`): valid `800×450` RGB WebP with 0 EXIF, canonical `words.txt` keys, Devanagari in `hi` glosses, CJK in `zh` glosses, `10–32` word cultural sentences passing the Unicode `/giu` blanker, zero meta-defs, zero clichés, and exact parity with `theme_packs.js` and `meta.themeImgs`.
+- Pillow validation on all 1,263 base `.webp` files (`0` `.png`, `0` 0-byte, verified `800×450` entries in `data/clean_images.json`, 100% `imgKind` and `themeImgs` parity).
+- Validation of `data/themes.json` schema (`status`, `packSize`, `langAttr`, `meaningLabel`, `exampleLabel`, `artDirection`) across all 4 themes (`vi`, `hi`, `zh`, `global`).
 - Static scan banning `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`onclick=`, direct `localStorage.` outside wrappers, UTC `toISOString().slice(0, 10)`, bare `/\b` headword regexes, legacy purple palette colors, and out-of-scope agency copy across UI and `README.md`.
 
 ---
@@ -168,13 +177,20 @@ vocabcards/
 ├── definitions.js                    # GENERATED: WORDS + DEFINITIONS
 ├── sentences.js                      # GENERATED: SENTENCES ([s_global, s_viet])
 ├── enrichments.js                    # GENERATED: compact ENRICHMENTS (+ imgKind/cleanImg/themeImgs)
+├── theme_packs.js                    # GENERATED: compact THEME_PACKS (live hi & zh 50-card packs)
 ├── words.txt                         # Canonical ordered 1,263 headword keys
 ├── data/
 │   ├── lexicon.json                  # Canonical ordered JSON array (1,263 core entries)
-│   ├── clean_images.json             # Verified text-free 800x450 WebP manifest (46 entries)
-│   └── themes.json                   # Multi-language cultural theme registry (vi, hi, zh, global)
-├── images/                           # 1,263 x <word>.webp (+ optional images/themes/<theme>/)
-├── scripts/build_dataset.py          # Atomic bundle builder (--check, --cleanup-shards)
+│   ├── clean_images.json             # Verified text-free 800x450 WebP manifest
+│   ├── themes.json                   # Multi-language cultural theme registry (vi, hi, zh, global)
+│   └── packs/
+│       ├── hi.json                   # 50-card Hindi cultural theme pack (Devanagari + India examples)
+│       └── zh.json                   # 50-card Chinese cultural theme pack (Simplified Chinese + China examples)
+├── images/                           # 1,263 x <word>.webp
+│   └── themes/
+│       ├── hi/                       # 50 x India-themed 800x450 RGB WebPs
+│       └── zh/                       # 50 x China-themed 800x450 RGB WebPs
+├── scripts/build_dataset.py          # Atomic bundle + wave shard + theme_packs.js builder
 ├── tests/validate_vocab.py           # Automated CI validator (--full)
 ├── export_csv.py                     # Trailing-comma-safe UTF-8-SIG CSV exporter
 ├── make_pptx.py                      # Editorial dark-slate PowerPoint generator
@@ -184,8 +200,3 @@ vocabcards/
 └── docs/                             # Research reports, PRD v1.1, and design reviews
 ```
 
-## Visual Upgrade Roadmap
-
-- **Phase 1 + v2.1 Vietnamese Editorial Refresh (Complete):** Repaired `lurid`, `macabre`, and `risque`, upgraded `abase`..`adversary`, promoted legacy portraits `grandstand` and `wanting`, and produced **12 Vietnamese-themed editorial illustrations** = **46** verified text-free `800×450` WebP illustrations.
-- **Phase 2A:** Replace remaining **173** legacy squares (`advocate`..`compunction`) + **2** remaining non-16:9 outliers (`festoon`, `hodgepodge`).
-- **Phase 2B:** Replace or OCR-audit remaining **1,042** legacy widescreen images to unlock full uncropped Context Quiz visual hints across the deck, and generate optional `images/themes/hi/` and `images/themes/zh/` cultural packs via `generate_images.py --theme hi|zh --themed-dir`.

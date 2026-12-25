@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Build vocabcards v2.1 static JS bundles from curated lexicon shards or JSON.
+"""Build vocabcards v2.2 static JS bundles from curated lexicon shards, image waves, and theme packs.
 
 Sources (default build):
   - words.txt                         Canonical ordered list of 1,263 NFC headwords
   - data/shards/shard_1..8.json       Optional 8 lexical shards -> data/lexicon.json
   - data/shards/clean_imgs_*.json     Optional clean image shards -> merged into data/clean_images.json
   - data/shards/vn_imgs_*.json        Optional Vietnamese-theme image shards -> merged into data/clean_images.json
+  - data/shards/vn_wave*.json         Optional incremental Vietnamese wave shards -> merged into data/clean_images.json
+  - data/shards/hi_imgs_*.json        Optional Hindi image caption shards -> merged into data/packs/hi.json
+  - data/shards/zh_imgs_*.json        Optional Chinese image caption shards -> merged into data/packs/zh.json
   - data/lexicon.json                 Single source of truth (ordered JSON array)
   - data/clean_images.json            Verified text-free 16:9 800x450 WebP manifest
+  - data/packs/hi.json                Optional 50-card Hindi cultural theme pack
+  - data/packs/zh.json                Optional 50-card Chinese cultural theme pack
   - images/<word>.webp                Inspected live via Pillow for imgKind
-  - images/themes/<theme>/<word>.webp Optional theme-specific overrides -> meta.themeImgs
+  - images/themes/<theme>/<word>.webp Theme-specific 800x450 RGB WebPs -> meta.themeImgs & theme_packs.js
 
-Outputs (written atomically via temp file + os.replace, UTF-8 no BOM, LF):
+Outputs (written atomically via temp file + os.replace, 0644, UTF-8 no BOM, LF):
   - data/lexicon.json                 Only rewritten when merging shard_1..8.json
-  - data/clean_images.json            Only rewritten when merging clean_imgs_*.json / vn_imgs_*.json
+  - data/clean_images.json            Only rewritten when merging clean_imgs_*/vn_imgs_*/vn_wave*.json
+  - data/packs/{hi,zh}.json           Only rewritten when merging {hi,zh}_imgs_*.json
   - definitions.js                    const WORDS = ...;\nconst DEFINITIONS = ...;\n
   - sentences.js                      const SENTENCES = ...;\n
   - enrichments.js                    const ENRICHMENTS = ...;\n (compact JSON)
+  - theme_packs.js                    const THEME_PACKS = ...;\n (compact JSON)
 
 Flags:
   --check           Verify emitted JS files match data/ + images/ byte-for-byte
@@ -43,6 +50,7 @@ WORDS_FILE = ROOT / "words.txt"
 DATA_DIR = ROOT / "data"
 INPUTS_DIR = DATA_DIR / "inputs"
 SHARDS_DIR = DATA_DIR / "shards"
+PACKS_DIR = DATA_DIR / "packs"
 LEXICON_FILE = DATA_DIR / "lexicon.json"
 CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
 IMAGES_DIR = ROOT / "images"
@@ -51,9 +59,11 @@ THEMES_IMAGES_DIR = IMAGES_DIR / "themes"
 DEFINITIONS_JS = ROOT / "definitions.js"
 SENTENCES_JS = ROOT / "sentences.js"
 ENRICHMENTS_JS = ROOT / "enrichments.js"
+THEME_PACKS_JS = ROOT / "theme_packs.js"
 
 LEX_SHARD_COUNT = 8
 CLEAN_SIZE = (800, 450)
+THEME_PACK_LANGS = ("hi", "zh")
 
 CORE_KEYS = (
     "word",
@@ -190,9 +200,20 @@ def normalize_clean_images_manifest(raw: Any, word_set: set[str], source: str) -
                 raise ValueError(f"{source}[{k!r}] has unsupported value type {type(v).__name__}")
     elif isinstance(raw, list):
         for item in raw:
-            if not isinstance(item, str) or item not in word_set:
+            if isinstance(item, str):
+                if item not in word_set:
+                    raise ValueError(f"{source} contains invalid word entry: {item!r}")
+                manifest[item] = ""
+            elif isinstance(item, dict) and isinstance(item.get("word"), str):
+                w = item["word"]
+                if w not in word_set:
+                    raise ValueError(f"{source} contains unknown word not in words.txt: {w!r}")
+                caption = item.get("sceneCaption", "")
+                if not isinstance(caption, str):
+                    raise ValueError(f"{source}[{w!r}].sceneCaption must be string")
+                manifest[w] = caption.strip()
+            else:
                 raise ValueError(f"{source} contains invalid word entry: {item!r}")
-            manifest[item] = ""
     else:
         raise ValueError(f"{source} must be a JSON object or array, got {type(raw).__name__}")
     return manifest
@@ -225,13 +246,14 @@ def merge_clean_img_shards(
     words: list[str],
     existing_clean: dict[str, str],
 ) -> tuple[dict[str, str], list[Path], int, int]:
-    """Merge any clean_imgs_*.json and/or vn_imgs_*.json shards into existing_clean."""
+    """Merge any clean_imgs_*.json, vn_imgs_*.json, and/or vn_wave*.json shards into existing_clean."""
     if not SHARDS_DIR.exists():
         return existing_clean, [], 0, 0
 
     clean_shards = sorted(SHARDS_DIR.glob("clean_imgs_*.json"), key=_natural_sort_key)
     vn_shards = sorted(SHARDS_DIR.glob("vn_imgs_*.json"), key=_natural_sort_key)
-    all_shards = clean_shards + vn_shards
+    vn_wave_shards = sorted(SHARDS_DIR.glob("vn_wave*.json"), key=_natural_sort_key)
+    all_shards = clean_shards + vn_shards + vn_wave_shards
     if not all_shards:
         return existing_clean, [], 0, 0
 
@@ -240,17 +262,25 @@ def merge_clean_img_shards(
     added_keys: set[str] = set()
     updated_keys: set[str] = set()
 
-    for group_name, group_paths in (("clean_imgs", clean_shards), ("vn_imgs", vn_shards)):
+    for group_name, group_paths, allow_override in (
+        ("clean_imgs", clean_shards, False),
+        ("vn_imgs", vn_shards, False),
+        ("vn_wave", vn_wave_shards, True),
+    ):
         seen_in_group: set[str] = set()
         for p in group_paths:
             part = normalize_clean_images_manifest(load_json_strict(p), word_set, str(p))
             for k, v in part.items():
                 if k in seen_in_group:
-                    raise ValueError(f"Duplicate key {k!r} across {group_name} shards")
+                    if not allow_override:
+                        raise ValueError(f"Duplicate key {k!r} across {group_name} shards")
+                    print(
+                        f"NOTE: {p.name} overrides earlier {group_name} shard entry for {k!r}",
+                        file=sys.stderr,
+                    )
                 seen_in_group.add(k)
-                if k in existing_clean or k in merged:
-                    if k not in added_keys:
-                        updated_keys.add(k)
+                if k in existing_clean:
+                    updated_keys.add(k)
                 else:
                     added_keys.add(k)
                 merged[k] = v
@@ -260,8 +290,28 @@ def merge_clean_img_shards(
     return ordered, all_shards, len(added_keys), len(updated_keys)
 
 
+def verify_webp_800x450_rgb(img_path: Path) -> tuple[bool, str]:
+    """Verify via Pillow that img_path is a readable 800x450 RGB WebP."""
+    if not img_path.exists():
+        return False, "missing"
+    if img_path.stat().st_size == 0:
+        return False, "0 bytes"
+    try:
+        with Image.open(img_path) as img:
+            img.verify()
+        with Image.open(img_path) as img:
+            fmt = img.format
+            iw, ih = img.size
+            mode = img.mode
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+        return False, f"unreadable via Pillow: {exc}"
+    if fmt != "WEBP" or (iw, ih) != CLEAN_SIZE or mode != "RGB":
+        return False, f"{fmt} {iw}x{ih} mode={mode} (expected WEBP {CLEAN_SIZE[0]}x{CLEAN_SIZE[1]} RGB)"
+    return True, "ok"
+
+
 def discover_theme_images(word_set: set[str]) -> dict[str, dict[str, bool]]:
-    """Scan images/themes/<theme>/<word>.webp and return {word: {theme: True}} when overrides exist."""
+    """Scan images/themes/<theme>/<word>.webp and return {word: {theme: True}} for valid 800x450 RGB WebPs."""
     if not THEMES_IMAGES_DIR.is_dir():
         return {}
     by_word: dict[str, dict[str, bool]] = {}
@@ -277,30 +327,178 @@ def discover_theme_images(word_set: set[str]) -> dict[str, dict[str, bool]]:
                     file=sys.stderr,
                 )
                 continue
-            if img_path.stat().st_size == 0:
+            ok, reason = verify_webp_800x450_rgb(img_path)
+            if not ok:
                 print(
-                    f"WARNING: theme override {img_path.relative_to(ROOT)} is 0 bytes; skipping",
-                    file=sys.stderr,
-                )
-                continue
-            try:
-                with Image.open(img_path) as img:
-                    fmt = img.format
-                    iw, ih = img.size
-            except (UnidentifiedImageError, OSError) as exc:
-                print(
-                    f"WARNING: theme override {img_path.relative_to(ROOT)} unreadable via Pillow: {exc}",
-                    file=sys.stderr,
-                )
-                continue
-            if fmt != "WEBP" or iw <= 0 or ih <= 0:
-                print(
-                    f"WARNING: theme override {img_path.relative_to(ROOT)} is {fmt} {iw}x{ih}; expected valid WEBP",
+                    f"WARNING: theme override {img_path.relative_to(ROOT)} invalid ({reason}); skipping",
                     file=sys.stderr,
                 )
                 continue
             by_word.setdefault(w, {})[theme_id] = True
     return by_word
+
+
+def discover_pack_langs() -> list[str]:
+    """Return ordered list of theme pack language codes present in data/packs/."""
+    if not PACKS_DIR.is_dir():
+        return []
+    found = {p.stem for p in PACKS_DIR.glob("*.json") if p.is_file() and not p.name.startswith(".")}
+    ordered = [lang for lang in THEME_PACK_LANGS if lang in found]
+    extras = sorted(found - set(ordered))
+    return ordered + extras
+
+
+def normalize_theme_pack(raw: Any, word_set: set[str], source: str) -> list[dict[str, Any]]:
+    """Load and validate a cultural theme pack (array of objects or word-keyed object)."""
+    entries_raw: list[dict[str, Any]] = []
+    if isinstance(raw, list):
+        for idx, item in enumerate(raw):
+            if not isinstance(item, dict):
+                raise ValueError(f"{source}[{idx}] must be an object, got {type(item).__name__}")
+            entries_raw.append(item)
+    elif isinstance(raw, dict):
+        for w, item in raw.items():
+            if not isinstance(w, str) or not isinstance(item, dict):
+                raise ValueError(f"{source}[{w!r}] must map string word to object")
+            merged = {"word": w, **item}
+            entries_raw.append(merged)
+    else:
+        raise ValueError(f"{source} must be a JSON array or object, got {type(raw).__name__}")
+
+    cleaned: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(entries_raw):
+        w = item.get("word")
+        if not isinstance(w, str) or not w:
+            raise ValueError(f"{source}[{idx}] missing valid 'word'")
+        if not unicodedata.is_normalized("NFC", w):
+            raise ValueError(f"{source}[{idx}] word not NFC-normalized: {w!r}")
+        if w not in word_set:
+            raise ValueError(f"{source}[{idx}] unknown word not in words.txt: {w!r}")
+        if w in seen:
+            raise ValueError(f"{source} contains duplicate word: {w!r}")
+        seen.add(w)
+
+        gloss = item.get("gloss")
+        if not isinstance(gloss, str) or not gloss.strip():
+            raise ValueError(f"{source}[{w!r}] missing non-empty 'gloss'")
+        tip = item.get("tip", "")
+        if not isinstance(tip, str):
+            raise ValueError(f"{source}[{w!r}].tip must be string")
+        sentence = item.get("sentence")
+        if not isinstance(sentence, str) or not sentence.strip():
+            raise ValueError(f"{source}[{w!r}] missing non-empty 'sentence'")
+
+        out: dict[str, Any] = {
+            "word": w,
+            "gloss": gloss.strip(),
+            "tip": tip.strip(),
+            "sentence": sentence.strip(),
+        }
+        if "sceneCaption" in item:
+            cap = item["sceneCaption"]
+            if cap is None:
+                cap = ""
+            if not isinstance(cap, str):
+                raise ValueError(f"{source}[{w!r}].sceneCaption must be string")
+            if cap.strip():
+                out["sceneCaption"] = cap.strip()
+        cleaned.append(out)
+    return cleaned
+
+
+def merge_theme_pack_img_shards(
+    lang: str,
+    word_set: set[str],
+) -> tuple[list[dict[str, Any]] | None, list[Path], int, int, bool]:
+    """Merge data/shards/<lang>_imgs_*.json into data/packs/<lang>.json (attaching/updating sceneCaption).
+
+    Returns (entries_or_None, merged_shards, attached_count, updated_count, has_unmerged_shards).
+    """
+    pack_path = PACKS_DIR / f"{lang}.json"
+    shards = (
+        sorted(SHARDS_DIR.glob(f"{lang}_imgs_*.json"), key=_natural_sort_key)
+        if SHARDS_DIR.exists()
+        else []
+    )
+    if not pack_path.exists():
+        if shards:
+            print(
+                f"WARNING: found {len(shards)} {lang}_imgs_*.json shard(s) in data/shards/ "
+                f"but {pack_path.relative_to(ROOT)} does not exist yet; skipping merge",
+                file=sys.stderr,
+            )
+            return None, [], 0, 0, True
+        return None, [], 0, 0, False
+
+    entries = normalize_theme_pack(load_json_strict(pack_path), word_set, str(pack_path.relative_to(ROOT)))
+    if not shards:
+        return entries, [], 0, 0, False
+
+    by_word = {e["word"]: e for e in entries}
+    attached = 0
+    updated = 0
+    changed = False
+    for p in shards:
+        part = normalize_clean_images_manifest(load_json_strict(p), word_set, str(p))
+        for w, cap in part.items():
+            if w not in by_word:
+                print(
+                    f"WARNING: {p.name} contains caption for {w!r}, which is not in {pack_path.relative_to(ROOT)}; skipping",
+                    file=sys.stderr,
+                )
+                continue
+            prev = (by_word[w].get("sceneCaption") or "").strip()
+            if cap:
+                if not prev:
+                    attached += 1
+                    changed = True
+                elif prev != cap:
+                    updated += 1
+                    changed = True
+                by_word[w]["sceneCaption"] = cap
+
+    if changed:
+        pack_text = json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
+        atomic_write_text(pack_path, pack_text)
+
+    return entries, shards, attached, updated, False
+
+
+def render_theme_packs(
+    packs_by_lang: dict[str, list[dict[str, Any]]],
+) -> tuple[str, dict[str, tuple[int, int]]]:
+    """Compile data/packs/{hi,zh}.json + Pillow-verified images/themes/<lang>/<word>.webp into theme_packs.js."""
+    compiled: dict[str, dict[str, dict[str, Any]]] = {}
+    stats: dict[str, tuple[int, int]] = {}
+    for lang, entries in packs_by_lang.items():
+        lang_map: dict[str, dict[str, Any]] = {}
+        clean_count = 0
+        for entry in entries:
+            w = entry["word"]
+            img_path = THEMES_IMAGES_DIR / lang / f"{w}.webp"
+            is_clean, reason = verify_webp_800x450_rgb(img_path)
+            if is_clean:
+                clean_count += 1
+            else:
+                print(
+                    f"WARNING: theme pack {lang!r} word {w!r} image {img_path.relative_to(ROOT)} not ready ({reason}); cleanImg=false",
+                    file=sys.stderr,
+                )
+            lang_map[w] = {
+                "gloss": entry["gloss"],
+                "tip": entry.get("tip", ""),
+                "sentence": entry["sentence"],
+                "sceneCaption": entry.get("sceneCaption", ""),
+                "cleanImg": is_clean,
+            }
+        compiled[lang] = lang_map
+        stats[lang] = (len(entries), clean_count)
+
+    theme_packs_js = (
+        f"const THEME_PACKS = {json.dumps(compiled, separators=(',', ':'), ensure_ascii=False)};\n"
+    )
+    return theme_packs_js, stats
 
 
 def inspect_image(word: str, clean_manifest: dict[str, str]) -> tuple[bool, str, str]:
@@ -416,12 +614,12 @@ def check_outputs(expected: dict[Path, str]) -> int:
     if mismatches:
         print("Run `python3 scripts/build_dataset.py` to regenerate.", file=sys.stderr)
         return 1
-    print("[PASS] All emitted JS files match data/lexicon.json + data/clean_images.json + images/ byte-for-byte.")
+    print("[PASS] All emitted JS files match data/ + images/ byte-for-byte.")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build vocabcards v2.1 JS bundles.")
+    parser = argparse.ArgumentParser(description="Build vocabcards v2.2 JS bundles.")
     parser.add_argument(
         "--check",
         action="store_true",
@@ -455,11 +653,28 @@ def main() -> int:
         print(f"imgKind counts: {kind_counts}")
         if theme_images:
             print(f"themeImgs overrides: {len(theme_images)} word(s)")
-        return check_outputs({
+
+        expected: dict[Path, str] = {
             DEFINITIONS_JS: defs_js,
             SENTENCES_JS: sents_js,
             ENRICHMENTS_JS: enrich_js,
-        })
+        }
+
+        pack_langs = discover_pack_langs()
+        if pack_langs or THEME_PACKS_JS.exists():
+            packs_by_lang: dict[str, list[dict[str, Any]]] = {}
+            for lang in pack_langs:
+                pack_path = PACKS_DIR / f"{lang}.json"
+                packs_by_lang[lang] = normalize_theme_pack(
+                    load_json_strict(pack_path), word_set, str(pack_path.relative_to(ROOT))
+                )
+            theme_packs_js, pack_stats = render_theme_packs(packs_by_lang)
+            if pack_stats:
+                summary = ", ".join(f"{lg}={tot} ({cln} cleanImg)" for lg, (tot, cln) in pack_stats.items())
+                print(f"theme_packs counts: {summary}")
+            expected[THEME_PACKS_JS] = theme_packs_js
+
+        return check_outputs(expected)
 
     # Build mode: merge shards when present, otherwise load canonical data/*.json.
     merged_lex, used_lex_shards = merge_lex_shards(words)
@@ -497,13 +712,39 @@ def main() -> int:
     elif CLEAN_IMAGES_FILE.exists():
         print(f"Loaded existing {CLEAN_IMAGES_FILE.relative_to(ROOT)} ({len(clean_manifest)} entries)")
     else:
-        print("No clean_imgs/vn_imgs shards or data/clean_images.json found; defaulting cleanImg=false")
+        print("No clean_imgs/vn_imgs/vn_wave shards or data/clean_images.json found; defaulting cleanImg=false")
+
+    # Merge any {hi,zh}_imgs_*.json shards into data/packs/{hi,zh}.json and compile theme_packs.js.
+    candidate_langs = list(THEME_PACK_LANGS)
+    for lang in discover_pack_langs():
+        if lang not in candidate_langs:
+            candidate_langs.append(lang)
+
+    packs_by_lang: dict[str, list[dict[str, Any]]] = {}
+    has_unmerged_theme_shards = False
+    for lang in candidate_langs:
+        entries, merged_pack_shards, attached, updated, unmerged = merge_theme_pack_img_shards(lang, word_set)
+        if unmerged:
+            has_unmerged_theme_shards = True
+        if entries is not None:
+            packs_by_lang[lang] = entries
+            if merged_pack_shards:
+                shard_names = ", ".join(p.name for p in merged_pack_shards)
+                print(
+                    f"Merged [{shard_names}] into data/packs/{lang}.json "
+                    f"(+{attached} attached, ~{updated} updated, total {len(entries)} entries)"
+                )
+            else:
+                print(f"Loaded existing data/packs/{lang}.json ({len(entries)} entries)")
 
     defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest, theme_images)
-    outputs = {
+    theme_packs_js, pack_stats = render_theme_packs(packs_by_lang)
+
+    outputs: dict[Path, str] = {
         DEFINITIONS_JS: defs_js,
         SENTENCES_JS: sents_js,
         ENRICHMENTS_JS: enrich_js,
+        THEME_PACKS_JS: theme_packs_js,
     }
     for path, content in outputs.items():
         atomic_write_text(path, content)
@@ -512,6 +753,9 @@ def main() -> int:
     print(f"imgKind counts: {kind_counts}")
     if theme_images:
         print(f"themeImgs overrides: {len(theme_images)} word(s)")
+    if pack_stats:
+        summary = ", ".join(f"{lg}={tot} ({cln} cleanImg)" for lg, (tot, cln) in pack_stats.items())
+        print(f"theme_packs counts: {summary}")
 
     # Verify byte-for-byte before allowing shard cleanup.
     if check_outputs(outputs) != 0:
@@ -521,6 +765,12 @@ def main() -> int:
         if kind_counts.get("missing", 0) > 0:
             print(
                 f"Refusing --cleanup-shards while {kind_counts['missing']} images are missing/unreadable.",
+                file=sys.stderr,
+            )
+            return 1
+        if has_unmerged_theme_shards:
+            print(
+                "Refusing --cleanup-shards while theme image shards remain unmerged (missing data/packs/<lang>.json).",
                 file=sys.stderr,
             )
             return 1

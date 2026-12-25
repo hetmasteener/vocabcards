@@ -27,6 +27,7 @@ from PIL import Image, UnidentifiedImageError
 ROOT = Path(__file__).resolve().parent.parent
 WORDS_FILE = ROOT / "words.txt"
 DATA_DIR = ROOT / "data"
+PACKS_DIR = DATA_DIR / "packs"
 LEXICON_FILE = DATA_DIR / "lexicon.json"
 CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
 THEMES_FILE = DATA_DIR / "themes.json"
@@ -35,6 +36,7 @@ THEMES_IMAGES_DIR = IMAGES_DIR / "themes"
 DEFS_JS = ROOT / "definitions.js"
 SENTS_JS = ROOT / "sentences.js"
 ENRICH_JS = ROOT / "enrichments.js"
+THEME_PACKS_JS = ROOT / "theme_packs.js"
 INDEX_HTML = ROOT / "index.html"
 STYLES_CSS = ROOT / "styles.css"
 APP_JS = ROOT / "app.js"
@@ -50,7 +52,8 @@ RAW_BUDGET_BYTES = 1_200_000
 GZ_BUDGET_BYTES = 360_000
 
 REQUIRED_THEMES = ("vi", "hi", "zh", "global")
-VALID_THEME_STATUSES = {"active", "planned", "beta"}
+THEME_PACK_LANGS = ("hi", "zh")
+VALID_THEME_STATUSES = {"active", "preview", "planned", "beta"}
 VALID_POS = {"n.", "v.", "adj.", "adv.", "prep.", "phr.", "interj."}
 VALID_TONE = {"positive", "negative", "neutral"}
 BUILD_DERIVED_KEYS = {"cleanImg", "imgKind", "sceneCaption", "themeImgs"}
@@ -90,6 +93,28 @@ HARD_CLICHES = [
     "rickshaw",
 ]
 WARN_CLICHES = ["bamboo", "lantern", "pagoda", "lotus", "incense"]
+HI_HARD_CLICHES = [
+    "snake charmer",
+    "painted elephant",
+    "bollywood",
+    "taj mahal",
+    "rickshaw",
+    "curry",
+    "slumdog",
+    "fakir",
+]
+HI_WARN_CLICHES = ["elephant", "bazaar", "turban"]
+ZH_HARD_CLICHES = [
+    "fortune cookie",
+    "kung fu",
+    "red dragon",
+    "chinatown",
+    "chop suey",
+    "dim sum",
+    "rickshaw",
+    "red lantern",
+]
+ZH_WARN_CLICHES = ["dragon", "lantern", "martial arts", "emperor"]
 
 FALSE_FRIENDS = [
     "bác sĩ",
@@ -127,6 +152,7 @@ LEGACY_PURPLE_HEXES = [
 PURPLE_KEYWORD_RE = re.compile(r"\b(?:purple|violet|fuchsia|magenta)\b", re.IGNORECASE)
 CIA_BANNED_RE = re.compile(r"\bCIA\b", re.IGNORECASE)
 CJK_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
+DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 VI_DIACRITIC_RE = re.compile(r"[\u00C0-\u024F\u1E00-\u1EFF]")
 VOWEL_NUCLEUS_RE = re.compile(
     r"(?:aɪər|aʊər|ɔɪər|eɪ|aɪ|ɔɪ|aʊ|oʊ|ɪə|ɛə|ʊə|ɑː|ɔː|ɜː|iː|uː|[aeiouæɑɔəɛɜɪʊʌ])"
@@ -570,15 +596,23 @@ def check_images(words: list[str], enrichments: dict[str, Any] | None, report: R
                     with Image.open(p) as img:
                         fmt = img.format
                         iw, ih = img.size
+                        mode = img.mode
+                        has_exif = bool(img.info.get("exif")) or len(img.getexif()) > 0
                 except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
                     report.fail("images", f"Theme override {p.relative_to(ROOT)} unreadable via Pillow: {exc}")
                     continue
-                if fmt != "WEBP" or (iw, ih) != CLEAN_SIZE:
+                if fmt != "WEBP" or (iw, ih) != CLEAN_SIZE or mode != "RGB":
                     report.fail(
                         "images",
-                        f"Theme override {p.relative_to(ROOT)} is {fmt} {iw}x{ih}, expected WEBP {CLEAN_SIZE[0]}x{CLEAN_SIZE[1]}",
+                        f"Theme override {p.relative_to(ROOT)} is {fmt} {iw}x{ih} mode={mode}, "
+                        f"expected WEBP {CLEAN_SIZE[0]}x{CLEAN_SIZE[1]} RGB",
                     )
                     continue
+                if has_exif:
+                    report.fail(
+                        "images",
+                        f"Theme override {p.relative_to(ROOT)} contains EXIF metadata (expected 0 EXIF)",
+                    )
                 discovered_themes.setdefault(p.stem, {})[theme_id] = True
 
         if enrichments:
@@ -639,6 +673,15 @@ def check_themes(report: Report) -> None:
                 report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'nativeName'")
             if not isinstance(cfg.get("bridgeLabel"), str) or not cfg["bridgeLabel"].strip():
                 report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'bridgeLabel'")
+            if not isinstance(cfg.get("exampleLabel"), str) or not cfg["exampleLabel"].strip():
+                report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'exampleLabel'")
+            if not isinstance(cfg.get("meaningLabel"), str) or not cfg["meaningLabel"].strip():
+                report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'meaningLabel'")
+            if not isinstance(cfg.get("langAttr"), str) or not cfg["langAttr"].strip():
+                report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'langAttr'")
+            pack_size = cfg.get("packSize")
+            if not isinstance(pack_size, int) or isinstance(pack_size, bool) or pack_size <= 0:
+                report.fail("themes", f"data/themes.json theme {tid!r} missing positive integer 'packSize'")
         art = cfg.get("artDirection")
         if not isinstance(art, dict):
             report.fail("themes", f"data/themes.json theme {tid!r} missing 'artDirection' object")
@@ -648,6 +691,274 @@ def check_themes(report: Report) -> None:
             rules = art.get("antiClicheRules")
             if not isinstance(rules, list) or not rules:
                 report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty artDirection.antiClicheRules")
+
+
+def check_theme_packs(
+    words: list[str],
+    lexicon: list[dict[str, Any]],
+    report: Report,
+) -> None:
+    """Validate data/packs/{hi,zh}.json, theme_packs.js, and images/themes/{hi,zh}/*.webp.
+
+    Skips gracefully before any data/packs/{hi,zh}.json exists so early CI runs stay green;
+    enforces all content, image, script, blanker, and bundle parity invariants once packs exist.
+    """
+    present_packs = [lang for lang in THEME_PACK_LANGS if (PACKS_DIR / f"{lang}.json").exists()]
+    if not present_packs:
+        if THEME_PACKS_JS.exists():
+            js_packs = parse_strict_js_var(THEME_PACKS_JS, "THEME_PACKS", report, "theme-packs")
+            if js_packs is not None and not isinstance(js_packs, dict):
+                report.fail("theme-packs", f"theme_packs.js THEME_PACKS must be an object, got {type(js_packs).__name__}")
+        return
+
+    js_packs = parse_strict_js_var(THEME_PACKS_JS, "THEME_PACKS", report, "theme-packs")
+    if js_packs is not None and not isinstance(js_packs, dict):
+        report.fail("theme-packs", f"theme_packs.js THEME_PACKS must be an object, got {type(js_packs).__name__}")
+        js_packs = None
+
+    word_set = set(words)
+    lex_by_word: dict[str, dict[str, Any]] = {}
+    for entry in lexicon:
+        if isinstance(entry, dict) and isinstance(entry.get("word"), str):
+            lex_by_word[entry["word"]] = entry
+
+    node_cases: list[dict[str, Any]] = []
+
+    for lang in THEME_PACK_LANGS:
+        pack_path = PACKS_DIR / f"{lang}.json"
+        if not pack_path.exists():
+            report.warn("theme-packs", f"{pack_path.relative_to(ROOT)} not present yet")
+            continue
+
+        raw_bytes = pack_path.read_bytes()
+        if raw_bytes.startswith(b"\xef\xbb\xbf"):
+            report.fail("theme-packs", f"{pack_path.relative_to(ROOT)} has UTF-8 BOM (must be no BOM)")
+        if b"\r\n" in raw_bytes:
+            report.fail("theme-packs", f"{pack_path.relative_to(ROOT)} has CRLF line endings (must be LF)")
+        try:
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            report.fail("theme-packs", f"{pack_path.relative_to(ROOT)} invalid JSON: {exc}")
+            continue
+
+        entries: list[dict[str, Any]] = []
+        if isinstance(raw, list):
+            for idx, item in enumerate(raw):
+                if not isinstance(item, dict):
+                    report.fail("theme-packs", f"{pack_path.name}[{idx}] must be an object")
+                else:
+                    entries.append(item)
+        elif isinstance(raw, dict):
+            for k, v in raw.items():
+                if not isinstance(k, str) or not isinstance(v, dict):
+                    report.fail("theme-packs", f"{pack_path.name}[{k!r}] must map word string to object")
+                else:
+                    entries.append({"word": k, **v})
+        else:
+            report.fail("theme-packs", f"{pack_path.name} must be a JSON array or object")
+            continue
+
+        if not entries:
+            report.fail("theme-packs", f"{pack_path.name} is empty")
+            continue
+
+        seen_words: set[str] = set()
+        pack_words: list[str] = []
+        js_lang_map = js_packs.get(lang) if isinstance(js_packs, dict) else None
+        if isinstance(js_packs, dict) and not isinstance(js_lang_map, dict):
+            report.fail("theme-packs", f"theme_packs.js missing object entry for {lang!r}")
+
+        hard_cliches = HI_HARD_CLICHES if lang == "hi" else ZH_HARD_CLICHES
+        warn_cliches = HI_WARN_CLICHES if lang == "hi" else ZH_WARN_CLICHES
+
+        for idx, item in enumerate(entries):
+            w = item.get("word")
+            if not isinstance(w, str) or not w:
+                report.fail("theme-packs", f"{pack_path.name}[{idx}] missing valid 'word'")
+                continue
+            if not unicodedata.is_normalized("NFC", w):
+                report.fail("theme-packs", f"{pack_path.name}[{idx}] word not NFC: {w!r}")
+            if w not in word_set:
+                report.fail("theme-packs", f"{pack_path.name}: unknown word not in words.txt: {w!r}")
+                continue
+            if w in seen_words:
+                report.fail("theme-packs", f"{pack_path.name}: duplicate word {w!r}")
+                continue
+            seen_words.add(w)
+            pack_words.append(w)
+
+            # Gloss script & NFC check
+            gloss = item.get("gloss")
+            if not isinstance(gloss, str) or not gloss.strip():
+                report.fail("theme-packs", f"{lang}/{w}: missing or empty gloss")
+                gloss = ""
+            else:
+                if not unicodedata.is_normalized("NFC", gloss):
+                    report.fail("theme-packs", f"{lang}/{w}: gloss not NFC normalized")
+                if lang == "hi" and not DEVANAGARI_RE.search(gloss):
+                    report.fail("theme-packs", f"{lang}/{w}: Hindi gloss missing Devanagari script ({gloss!r})")
+                elif lang == "zh" and not CJK_RE.search(gloss):
+                    report.fail("theme-packs", f"{lang}/{w}: Chinese gloss missing CJK characters ({gloss!r})")
+
+            # Tip check
+            tip = item.get("tip", "")
+            if not isinstance(tip, str):
+                report.fail("theme-packs", f"{lang}/{w}: tip must be string")
+                tip = ""
+            elif tip and not unicodedata.is_normalized("NFC", tip):
+                report.fail("theme-packs", f"{lang}/{w}: tip not NFC normalized")
+
+            # Sentence checks: 10-32 words, NFC, target word via Unicode /giu blanker, zero meta-defs, zero cliches
+            sent = item.get("sentence")
+            lex_entry = lex_by_word.get(w, {"word": w})
+            match_forms_raw = lex_entry.get("matchForms") or []
+            defn = str(lex_entry.get("def") or "")
+            lemma: str | None = None
+            pm = LEADING_PREFIX_RE.match(defn)
+            if pm:
+                lm = LEMMA_FROM_PREFIX_RE.search(pm.group(1))
+                if lm:
+                    lemma = lm.group(1).strip()
+
+            if not isinstance(sent, str) or not sent.strip():
+                report.fail("theme-packs", f"{lang}/{w}: missing or empty sentence")
+                sent = ""
+            else:
+                wc = count_words(sent)
+                if wc < 10 or wc > 32:
+                    report.fail("theme-packs", f"{lang}/{w}: sentence word count {wc} outside 10-32")
+                if not unicodedata.is_normalized("NFC", sent):
+                    report.fail("theme-packs", f"{lang}/{w}: sentence not NFC normalized")
+                for hit in check_meta_def(w, sent, match_forms_raw, lemma, is_def=False):
+                    report.fail("theme-packs", f"{lang}/{w}: meta-def pattern {hit} in sentence")
+                forms = build_match_forms(w, lex_entry)
+                if not unicode_find_all(sent, forms):
+                    report.fail("theme-packs", f"{lang}/{w}: target word/matchForms not found in sentence")
+                node_cases.append({
+                    "label": f"{lang}/{w}",
+                    "word": w,
+                    "forms": forms,
+                    "matchForms": match_forms_raw,
+                    "sentence": sent,
+                })
+                for cliche in hard_cliches:
+                    if unicode_find_all(sent, [cliche]):
+                        report.fail("theme-packs", f"{lang}/{w}: banned cultural cliche {cliche!r} in sentence")
+                for wc_term in warn_cliches:
+                    if unicode_find_all(sent, [wc_term]):
+                        report.warn("theme-packs", f"{lang}/{w}: review potential trope {wc_term!r} in sentence")
+
+            # Optional sceneCaption checks
+            cap = item.get("sceneCaption", "")
+            if cap is None:
+                cap = ""
+            if not isinstance(cap, str):
+                report.fail("theme-packs", f"{lang}/{w}: sceneCaption must be string")
+                cap = ""
+            elif cap.strip():
+                if not unicodedata.is_normalized("NFC", cap):
+                    report.fail("theme-packs", f"{lang}/{w}: sceneCaption not NFC normalized")
+                if count_words(cap) > 12:
+                    report.warn("theme-packs", f"{lang}/{w}: sceneCaption exceeds 12 words ({count_words(cap)})")
+                if unicode_find_all(cap, [w]):
+                    report.warn("theme-packs", f"{lang}/{w}: sceneCaption leaks headword {w!r}")
+
+            # Themed image check: images/themes/<lang>/<word>.webp must be valid 800x450 RGB WebP with 0 EXIF
+            img_path = THEMES_IMAGES_DIR / lang / f"{w}.webp"
+            img_ok = False
+            if not img_path.exists():
+                report.fail("theme-packs", f"{lang}/{w}: missing themed image {img_path.relative_to(ROOT)}")
+            elif img_path.stat().st_size == 0:
+                report.fail("theme-packs", f"{lang}/{w}: themed image {img_path.relative_to(ROOT)} is 0 bytes")
+            else:
+                try:
+                    with Image.open(img_path) as img:
+                        img.verify()
+                    with Image.open(img_path) as img:
+                        fmt = img.format
+                        iw, ih = img.size
+                        mode = img.mode
+                        has_exif = bool(img.info.get("exif")) or len(img.getexif()) > 0
+                    if fmt != "WEBP" or (iw, ih) != CLEAN_SIZE or mode != "RGB":
+                        report.fail(
+                            "theme-packs",
+                            f"{lang}/{w}: {img_path.relative_to(ROOT)} is {fmt} {iw}x{ih} mode={mode}, "
+                            f"expected WEBP {CLEAN_SIZE[0]}x{CLEAN_SIZE[1]} RGB",
+                        )
+                    elif has_exif:
+                        report.fail(
+                            "theme-packs",
+                            f"{lang}/{w}: {img_path.relative_to(ROOT)} contains EXIF metadata (expected 0 EXIF)",
+                        )
+                    else:
+                        img_ok = True
+                except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+                    report.fail("theme-packs", f"{lang}/{w}: {img_path.relative_to(ROOT)} unreadable via Pillow: {exc}")
+
+            # Parity check against theme_packs.js
+            if isinstance(js_lang_map, dict):
+                js_entry = js_lang_map.get(w)
+                if not isinstance(js_entry, dict):
+                    report.fail("theme-packs", f"theme_packs.js[{lang!r}] missing object for {w!r}")
+                else:
+                    if js_entry.get("gloss") != gloss.strip():
+                        report.fail("theme-packs", f"theme_packs.js[{lang!r}][{w!r}].gloss drift vs {pack_path.name}")
+                    if js_entry.get("tip") != tip.strip():
+                        report.fail("theme-packs", f"theme_packs.js[{lang!r}][{w!r}].tip drift vs {pack_path.name}")
+                    if js_entry.get("sentence") != sent.strip():
+                        report.fail("theme-packs", f"theme_packs.js[{lang!r}][{w!r}].sentence drift vs {pack_path.name}")
+                    if js_entry.get("sceneCaption", "") != cap.strip():
+                        report.fail("theme-packs", f"theme_packs.js[{lang!r}][{w!r}].sceneCaption drift vs {pack_path.name}")
+                    if img_ok and js_entry.get("cleanImg") is not True:
+                        report.fail("theme-packs", f"theme_packs.js[{lang!r}][{w!r}].cleanImg is {js_entry.get('cleanImg')!r}, expected True")
+
+        if isinstance(js_lang_map, dict) and list(js_lang_map.keys()) != pack_words:
+            report.fail("theme-packs", f"theme_packs.js[{lang!r}] keys/order do not match {pack_path.name}")
+
+    # Node 22 Unicode /giu blanker check for all theme pack sentences
+    if node_cases and shutil.which("node"):
+        node_script = r"""
+const fs = require('fs');
+const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+const fails = [];
+for (const c of cases) {
+  const uniq = [...new Set(c.forms.filter(Boolean))].sort((a, b) => b.length - a.length);
+  const pat = `(?<![\\p{L}\\p{N}_-])(?:${uniq.map(escapeRe).join('|')})(?![\\p{L}\\p{N}_-])`;
+  const re = new RegExp(pat, 'giu');
+  const rawTargets = [...new Set([c.word, ...c.matchForms].filter(Boolean))];
+  const leakRe = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${rawTargets.map(escapeRe).join('|')})(?![\\p{L}\\p{N}_-])`, 'giu');
+  const foldTargets = [...new Set(rawTargets.map(fold))];
+  const foldRe = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${foldTargets.map(escapeRe).join('|')})(?![\\p{L}\\p{N}_-])`, 'giu');
+  const out = c.sentence.replace(re, '________');
+  if (out === c.sentence) {
+    fails.push(`${c.label}: no match for Unicode /giu blanker`);
+  } else if (leakRe.test(out) || foldRe.test(fold(out))) {
+    fails.push(`${c.label}: residual leak after blanking`);
+  }
+}
+if (fails.length) {
+  console.log(JSON.stringify(fails));
+  process.exit(1);
+}
+console.log(JSON.stringify({ ok: true, packSentencesChecked: cases.length }));
+"""
+        res = subprocess.run(
+            ["node", "-e", node_script],
+            input=json.dumps(node_cases, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            try:
+                fails = json.loads(res.stdout)
+                for msg in fails[:20]:
+                    report.fail("theme-packs-blanker", msg)
+                if len(fails) > 20:
+                    report.fail("theme-packs-blanker", f"... and {len(fails) - 20} more blanker failures")
+            except json.JSONDecodeError:
+                report.fail("theme-packs-blanker", f"Node theme-pack blanker crashed: {res.stderr.strip()}")
 
 
 def check_node_blanker(words: list[str], lexicon: list[dict[str, Any]], report: Report) -> None:
@@ -1114,9 +1425,10 @@ def main() -> int:
             if unicode_find_all(s1, [wc_term]):
                 report.warn("cliche", f"{word} s_viet: review potential trope {wc_term!r}")
 
-    # 5. Images, imgKind parity, and cultural theme registry
+    # 5. Images, imgKind parity, cultural theme registry, and live theme packs (hi/zh)
     check_images(words, js_enrich if isinstance(js_enrich, dict) else None, report)
     check_themes(report)
+    check_theme_packs(words, lexicon, report)
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:

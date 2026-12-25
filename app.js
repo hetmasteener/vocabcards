@@ -22,14 +22,47 @@
   const CULTURAL_THEMES = Object.freeze({
     vi: Object.freeze({
       id: 'vi',
-      label: 'Vietnamese (Active)',
+      label: 'Vietnamese (Full · 1,263 cards)',
       available: true,
       lang: 'vi',
-      meaningLabel: 'Tiếng Việt',
+      nativeName: 'Tiếng Việt',
+      englishName: 'Vietnamese',
+      meaningLabel: 'Tiếng Việt · Vietnamese Meaning',
       meaningButtonShow: 'Show Vietnamese meaning',
       meaningButtonHide: 'Hide Vietnamese meaning',
       exampleLabel: 'Everyday Vietnam Example',
-      hintLabel: 'Vietnamese hint',
+      hintLabel: 'Show Vietnamese hint',
+      packFilterLabel: '',
+      searchPlaceholder: 'Search…'
+    }),
+    hi: Object.freeze({
+      id: 'hi',
+      label: 'Hindi (Preview · 50 cards)',
+      available: true,
+      lang: 'hi',
+      nativeName: 'हिन्दी',
+      englishName: 'Hindi',
+      meaningLabel: 'हिन्दी · Hindi Meaning',
+      meaningButtonShow: 'Show Hindi meaning',
+      meaningButtonHide: 'Hide Hindi meaning',
+      exampleLabel: 'Everyday India Example',
+      hintLabel: 'Show Hindi hint',
+      packFilterLabel: 'Hindi Pack',
+      searchPlaceholder: 'Search…'
+    }),
+    zh: Object.freeze({
+      id: 'zh',
+      label: 'Chinese (Preview · 50 cards)',
+      available: true,
+      lang: 'zh-Hans',
+      nativeName: '中文',
+      englishName: 'Chinese',
+      meaningLabel: '中文 · Chinese Meaning',
+      meaningButtonShow: 'Show Chinese meaning',
+      meaningButtonHide: 'Hide Chinese meaning',
+      exampleLabel: 'Everyday China Example',
+      hintLabel: 'Show Chinese hint',
+      packFilterLabel: 'Chinese Pack',
       searchPlaceholder: 'Search…'
     }),
     global: Object.freeze({
@@ -37,35 +70,14 @@
       label: 'English only (Global)',
       available: true,
       lang: 'en',
+      nativeName: '',
+      englishName: 'English',
       meaningLabel: '',
       meaningButtonShow: '',
       meaningButtonHide: '',
       exampleLabel: 'Everyday Example',
       hintLabel: '',
-      searchPlaceholder: 'Search…'
-    }),
-    hi: Object.freeze({
-      id: 'hi',
-      label: 'Hindi (Coming soon)',
-      available: false,
-      lang: 'hi',
-      meaningLabel: 'हिन्दी',
-      meaningButtonShow: 'Show Hindi meaning',
-      meaningButtonHide: 'Hide Hindi meaning',
-      exampleLabel: 'Everyday India Example',
-      hintLabel: 'Hindi hint',
-      searchPlaceholder: 'Search…'
-    }),
-    zh: Object.freeze({
-      id: 'zh',
-      label: 'Chinese (Coming soon)',
-      available: false,
-      lang: 'zh',
-      meaningLabel: '中文',
-      meaningButtonShow: 'Show Chinese meaning',
-      meaningButtonHide: 'Hide Chinese meaning',
-      exampleLabel: 'Everyday China Example',
-      hintLabel: 'Chinese hint',
+      packFilterLabel: '',
       searchPlaceholder: 'Search…'
     })
   });
@@ -103,12 +115,12 @@
   });
 
   const VALID_STATES = new Set(['new', 'learning', 'review', 'relearning']);
-  const VALID_CULTURAL_THEMES = new Set(['vi', 'global']);
+  const VALID_CULTURAL_THEMES = new Set(['vi', 'hi', 'zh', 'global']);
   const VALID_VI_MODES = new Set(['on', 'tap', 'off']);
   const VALID_THEMES = new Set(['auto', 'light', 'dark']);
   const VALID_MODES = new Set(['flashcard', 'cloze', 'sprint', 'about']);
   const VALID_ORDERS = new Set(['smart', 'az']);
-  const VALID_FILTERS = new Set(['all', 'due', 'new', 'mastered', 'illustrated']);
+  const VALID_FILTERS = new Set(['all', 'due', 'new', 'mastered', 'illustrated', 'themePack']);
   const VALID_SLOW_RATES = [0.72, 0.75, 0.78];
   const VALID_RETENTIONS = [0.85, 0.90, 0.93, 0.95];
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -143,7 +155,8 @@
     wordSet: new Set(),
     definitions: {},
     sentences: {},
-    enrichments: null
+    enrichments: null,
+    themePacks: null
   };
 
   function bindGlobalDataset(override) {
@@ -159,6 +172,9 @@
     const rawEnrich = override && override.enrichments !== undefined
       ? override.enrichments
       : (typeof ENRICHMENTS === 'object' && ENRICHMENTS !== null ? ENRICHMENTS : null);
+    const rawThemePacks = override && override.themePacks !== undefined
+      ? override.themePacks
+      : (typeof THEME_PACKS !== 'undefined' && isPlainObj(THEME_PACKS) ? THEME_PACKS : null);
 
     const seen = new Set();
     const cleanWords = [];
@@ -174,7 +190,8 @@
       wordSet: seen,
       definitions: rawDefs,
       sentences: rawSents,
-      enrichments: isPlainObj(rawEnrich) ? rawEnrich : null
+      enrichments: isPlainObj(rawEnrich) ? rawEnrich : null,
+      themePacks: isPlainObj(rawThemePacks) ? rawThemePacks : null
     };
   }
 
@@ -185,6 +202,7 @@
       const imgKind = (raw.imgKind === 'clean' || raw.imgKind === 'wide' || raw.imgKind === 'square' || raw.imgKind === 'portrait')
         ? raw.imgKind
         : (raw.cleanImg === true ? 'clean' : 'wide');
+      const themeImgs = (isPlainObj(raw.themeImgs) || Array.isArray(raw.themeImgs)) ? raw.themeImgs : null;
       return {
         pos: typeof raw.pos === 'string' ? raw.pos : '',
         ipa: typeof raw.ipa === 'string' ? raw.ipa : '',
@@ -195,7 +213,7 @@
         vi_tip: typeof raw.vi_tip === 'string' ? raw.vi_tip : '',
         cleanImg: raw.cleanImg === true || imgKind === 'clean',
         imgKind,
-        themeImgs: isPlainObj(raw.themeImgs) ? raw.themeImgs : null,
+        themeImgs,
         ttsText: (typeof raw.ttsText === 'string' && raw.ttsText.trim()) ? raw.ttsText.trim() : null,
         matchForms: Array.isArray(raw.matchForms) ? raw.matchForms.filter(s => typeof s === 'string' && s.trim()) : null,
         sceneCaption: typeof raw.sceneCaption === 'string' ? raw.sceneCaption : ''
@@ -217,6 +235,132 @@
     const s0 = typeof arr[0] === 'string' ? arr[0].trim() : '';
     const s1 = typeof arr[1] === 'string' ? arr[1].trim() : '';
     return [s0, s1];
+  }
+
+  function getThemePackMap(themeId) {
+    if (themeId !== 'hi' && themeId !== 'zh') return null;
+    const src = dataset.themePacks || (typeof THEME_PACKS !== 'undefined' && isPlainObj(THEME_PACKS) ? THEME_PACKS : null);
+    if (!src || !hasOwn(src, themeId) || !isPlainObj(src[themeId])) return null;
+    return src[themeId];
+  }
+
+  function getThemePackEntry(word, themeId) {
+    const map = getThemePackMap(themeId);
+    if (!map || !isSafeKey(word) || !hasOwn(map, word) || !isPlainObj(map[word])) return null;
+    return map[word];
+  }
+
+  function getThemePackWordCount(themeId) {
+    const map = getThemePackMap(themeId);
+    if (!map) return 0;
+    if (dataset.words.length > 0) {
+      let count = 0;
+      for (let i = 0; i < dataset.words.length; i++) {
+        const w = dataset.words[i];
+        if (hasOwn(map, w) && isPlainObj(map[w])) count += 1;
+      }
+      return count;
+    }
+    return Object.keys(map).filter(k => isSafeKey(k) && isPlainObj(map[k])).length;
+  }
+
+  function getActiveLangPack(word, themeId = appState.prefs.culturalTheme) {
+    const meta = getMeta(word);
+    const [, sViet] = getSentences(word);
+    const activeId = VALID_CULTURAL_THEMES.has(themeId) ? themeId : 'vi';
+
+    if (activeId === 'vi') {
+      return {
+        themeId: 'vi',
+        langAttr: 'vi',
+        nativeName: 'Tiếng Việt',
+        englishName: 'Vietnamese',
+        label: 'Tiếng Việt · Vietnamese Meaning',
+        buttonLabel: 'Vietnamese meaning',
+        exampleLabel: 'Everyday Vietnam Example',
+        hintLabel: 'Show Vietnamese hint',
+        gloss: meta.vi,
+        tip: meta.vi_tip,
+        sentence: sViet,
+        imgUrl: resolveImageUrl(word, meta, 'vi'),
+        cleanImg: meta.cleanImg,
+        imgKind: meta.imgKind,
+        sceneCaption: meta.sceneCaption,
+        hasPack: true,
+        isPreviewFallback: false
+      };
+    }
+
+    if (activeId === 'hi' || activeId === 'zh') {
+      const isHi = activeId === 'hi';
+      const pack = getThemePackEntry(word, activeId);
+      if (pack) {
+        const gloss = typeof pack.gloss === 'string' ? pack.gloss.trim() : '';
+        const tip = typeof pack.tip === 'string' ? pack.tip.trim() : '';
+        const sentence = typeof pack.sentence === 'string' ? pack.sentence.trim() : '';
+        const sceneCaption = (typeof pack.sceneCaption === 'string' && pack.sceneCaption.trim())
+          ? pack.sceneCaption.trim()
+          : meta.sceneCaption;
+        return {
+          themeId: activeId,
+          langAttr: isHi ? 'hi' : 'zh-Hans',
+          nativeName: isHi ? 'हिन्दी' : '中文',
+          englishName: isHi ? 'Hindi' : 'Chinese',
+          label: isHi ? 'हिन्दी · Hindi Meaning' : '中文 · Chinese Meaning',
+          buttonLabel: isHi ? 'Hindi meaning' : 'Chinese meaning',
+          exampleLabel: isHi ? 'Everyday India Example' : 'Everyday China Example',
+          hintLabel: isHi ? 'Show Hindi hint' : 'Show Chinese hint',
+          gloss,
+          tip,
+          sentence,
+          imgUrl: `images/themes/${activeId}/${encodeURIComponent(String(word).normalize('NFC'))}.webp`,
+          cleanImg: true,
+          imgKind: 'clean',
+          sceneCaption,
+          hasPack: true,
+          isPreviewFallback: false
+        };
+      }
+      return {
+        themeId: activeId,
+        langAttr: isHi ? 'hi' : 'zh-Hans',
+        nativeName: isHi ? 'हिन्दी' : '中文',
+        englishName: isHi ? 'Hindi' : 'Chinese',
+        label: isHi ? 'हिन्दी · Hindi Meaning' : '中文 · Chinese Meaning',
+        buttonLabel: isHi ? 'Hindi meaning' : 'Chinese meaning',
+        exampleLabel: '',
+        hintLabel: '',
+        gloss: '',
+        tip: '',
+        sentence: '',
+        imgUrl: buildImageUrl(word),
+        cleanImg: meta.cleanImg,
+        imgKind: meta.imgKind,
+        sceneCaption: meta.sceneCaption,
+        hasPack: false,
+        isPreviewFallback: true
+      };
+    }
+
+    return {
+      themeId: 'global',
+      langAttr: 'en',
+      nativeName: '',
+      englishName: 'English',
+      label: '',
+      buttonLabel: '',
+      exampleLabel: 'Everyday Example',
+      hintLabel: '',
+      gloss: '',
+      tip: '',
+      sentence: sViet,
+      imgUrl: buildImageUrl(word),
+      cleanImg: meta.cleanImg,
+      imgKind: meta.imgKind,
+      sceneCaption: meta.sceneCaption,
+      hasPack: false,
+      isPreviewFallback: false
+    };
   }
 
   /* ------------------------------------------------------------------ *
@@ -1048,7 +1192,20 @@
     learningPool.sort((a, b) => a.c.due - b.c.due);
     futureReviews.sort((a, b) => a.r - b.r);
 
-    const smartNew = buildSmartOrder(newPool, sprintNum);
+    let smartNew;
+    const activeTheme = appState.prefs.culturalTheme;
+    if (activeTheme === 'hi' || activeTheme === 'zh') {
+      const packNew = [];
+      const otherNew = [];
+      for (let i = 0; i < newPool.length; i++) {
+        const w = newPool[i];
+        if (getThemePackEntry(w, activeTheme)) packNew.push(w);
+        else otherNew.push(w);
+      }
+      smartNew = [...buildSmartOrder(packNew, sprintNum), ...buildSmartOrder(otherNew, sprintNum)];
+    } else {
+      smartNew = buildSmartOrder(newPool, sprintNum);
+    }
     const prioritized = [
       ...dueReviews.slice(0, 6).map(x => x.w),
       ...learningPool.map(x => x.w),
@@ -1135,6 +1292,14 @@
     return appState.prefs.culturalTheme === 'vi';
   }
 
+  function hasNativeLangTheme(themeId = appState.prefs.culturalTheme) {
+    return themeId === 'vi' || themeId === 'hi' || themeId === 'zh';
+  }
+
+  function isPreviewPackTheme(themeId = appState.prefs.culturalTheme) {
+    return themeId === 'hi' || themeId === 'zh';
+  }
+
   function validatePrefs(raw) {
     const out = { ...DEFAULT_PREFS };
     if (!isPlainObj(raw)) return out;
@@ -1144,6 +1309,9 @@
     if (VALID_MODES.has(raw.studyMode)) out.studyMode = raw.studyMode;
     if (VALID_ORDERS.has(raw.orderMode)) out.orderMode = raw.orderMode;
     if (VALID_FILTERS.has(raw.activeFilter)) out.activeFilter = raw.activeFilter;
+    if (out.activeFilter === 'themePack' && !isPreviewPackTheme(out.culturalTheme)) {
+      out.activeFilter = 'all';
+    }
     if (typeof raw.quizAutoTts === 'boolean') out.quizAutoTts = raw.quizAutoTts;
     if (typeof raw.cropBackLegacy === 'boolean') out.cropBackLegacy = raw.cropBackLegacy;
     if (typeof raw.showLegacyClozeCrop === 'boolean') out.showLegacyClozeCrop = raw.showLegacyClozeCrop;
@@ -1428,30 +1596,50 @@
       const meta = getMeta(w);
       const def = getDef(w);
       const synJoined = meta.synonyms.join(' ');
+      const hiPack = getThemePackEntry(w, 'hi');
+      const zhPack = getThemePackEntry(w, 'zh');
+      const hiGloss = hiPack && typeof hiPack.gloss === 'string' ? hiPack.gloss.trim() : '';
+      const hiTip = hiPack && typeof hiPack.tip === 'string' ? hiPack.tip.trim() : '';
+      const zhGloss = zhPack && typeof zhPack.gloss === 'string' ? zhPack.gloss.trim() : '';
+      const zhTip = zhPack && typeof zhPack.tip === 'string' ? zhPack.tip.trim() : '';
       out.push({
         word: w,
         def,
         vi: meta.vi,
+        hi: hiGloss,
+        zh: zhGloss,
         wordF: foldVi(w),
         defF: foldVi(def),
         synF: foldVi(synJoined),
         colF: foldVi(meta.collocation),
         viF: foldVi(meta.vi),
-        tipF: foldVi(meta.vi_tip)
+        tipF: foldVi(meta.vi_tip),
+        hiF: foldVi(hiGloss),
+        hiTipF: foldVi(hiTip),
+        zhF: foldVi(zhGloss),
+        zhTipF: foldVi(zhTip)
       });
     }
     appState.foldedIndex = out;
   }
 
   function searchLexicon(query, limit = 12) {
-    const q = foldVi(String(query || '').trim().replace(/\s+/g, ' '));
+    const raw = String(query || '').trim().replace(/\s+/g, ' ');
+    const q = foldVi(raw);
     if (!q) return [];
-    const includeVi = isViThemeActive();
+    const activeTheme = appState.prefs.culturalTheme;
+    const hasDevanagari = /[\u0900-\u097F]/.test(raw);
+    const hasCjk = /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(raw);
+    const includeVi = activeTheme === 'vi';
+    const includeHi = activeTheme === 'hi' || hasDevanagari;
+    const includeZh = activeTheme === 'zh' || hasCjk;
     const results = [];
     for (let i = 0; i < appState.foldedIndex.length; i++) {
       const row = appState.foldedIndex[i];
       let score = 0;
       const tags = [];
+      let matchedHi = false;
+      let matchedZh = false;
       if (row.wordF === q) {
         score = 100;
         tags.push('Word');
@@ -1470,6 +1658,28 @@
         score = Math.max(score, 44);
         tags.push('Phrase');
       }
+      if (includeHi) {
+        if (row.hiF && row.hiF.includes(q)) {
+          score = Math.max(score, 42);
+          tags.push('HI');
+          matchedHi = true;
+        } else if (row.hiTipF && row.hiTipF.includes(q)) {
+          score = Math.max(score, 34);
+          tags.push('HI');
+          matchedHi = true;
+        }
+      }
+      if (includeZh) {
+        if (row.zhF && row.zhF.includes(q)) {
+          score = Math.max(score, 42);
+          tags.push('ZH');
+          matchedZh = true;
+        } else if (row.zhTipF && row.zhTipF.includes(q)) {
+          score = Math.max(score, 34);
+          tags.push('ZH');
+          matchedZh = true;
+        }
+      }
       if (includeVi) {
         if (row.viF && row.viF.includes(q)) {
           score = Math.max(score, 42);
@@ -1484,10 +1694,24 @@
         tags.push('Def');
       }
       if (score > 0) {
+        let gloss = '';
+        let glossLang = '';
+        if (matchedHi || (activeTheme === 'hi' && row.hi)) {
+          gloss = row.hi;
+          glossLang = 'hi';
+        } else if (matchedZh || (activeTheme === 'zh' && row.zh)) {
+          gloss = row.zh;
+          glossLang = 'zh-Hans';
+        } else if (activeTheme === 'vi' && row.vi) {
+          gloss = row.vi;
+          glossLang = 'vi';
+        }
         results.push({
           word: row.word,
           def: row.def,
-          vi: includeVi ? row.vi : '',
+          vi: gloss,
+          gloss,
+          glossLang,
           score,
           tags: tags.slice(0, 2)
         });
@@ -1578,13 +1802,24 @@
   function resolveImageUrl(word, meta, activeTheme = appState.prefs.culturalTheme) {
     const encoded = encodeURIComponent(String(word).normalize('NFC'));
     const themeId = typeof activeTheme === 'string' && activeTheme ? activeTheme : '';
-    if (themeId && meta && isPlainObj(meta.themeImgs) && hasOwn(meta.themeImgs, themeId)) {
-      const entry = meta.themeImgs[themeId];
-      if (typeof entry === 'string' && entry.trim()) {
-        return entry.trim();
-      }
-      if (entry === true) {
+    if (themeId === 'global') {
+      return `images/${encoded}.webp`;
+    }
+    if ((themeId === 'hi' || themeId === 'zh') && getThemePackEntry(word, themeId)) {
+      return `images/themes/${themeId}/${encoded}.webp`;
+    }
+    if (themeId && meta && meta.themeImgs) {
+      if (Array.isArray(meta.themeImgs) && meta.themeImgs.includes(themeId)) {
         return `images/themes/${encodeURIComponent(themeId)}/${encoded}.webp`;
+      }
+      if (isPlainObj(meta.themeImgs) && hasOwn(meta.themeImgs, themeId)) {
+        const entry = meta.themeImgs[themeId];
+        if (typeof entry === 'string' && entry.trim()) {
+          return entry.trim();
+        }
+        if (entry === true) {
+          return `images/themes/${encodeURIComponent(themeId)}/${encoded}.webp`;
+        }
       }
     }
     return `images/${encoded}.webp`;
@@ -1592,10 +1827,13 @@
 
   function createSafeImageFigure(word, meta, options = {}) {
     // options: { mode: 'back' | 'frontHint' | 'cloze', revealAlt: boolean, showCaption: boolean, expandLegacy: boolean, onToggleLegacy }
-    const imgKind = meta.imgKind || (meta.cleanImg ? 'clean' : 'wide');
+    const pack = getActiveLangPack(word);
+    const isThemedClean = (pack.themeId === 'hi' || pack.themeId === 'zh') && pack.hasPack && pack.cleanImg;
+    const imgKind = isThemedClean ? 'clean' : (meta.imgKind || (meta.cleanImg ? 'clean' : 'wide'));
     const isClean = imgKind === 'clean';
     const isWide = imgKind === 'wide';
     const isOutlier = imgKind === 'square' || imgKind === 'portrait';
+    const captionText = pack.sceneCaption || meta.sceneCaption;
 
     if (options.mode === 'cloze') {
       if (!isClean && !(isWide && appState.prefs.showLegacyClozeCrop)) {
@@ -1630,7 +1868,7 @@
     const wrapClass = 'card-image-wrap' + (useCrop ? ' legacy-crop' : '') + (useContain ? ' contain' : '');
     const wrap = el('div', { className: wrapClass });
     const img = document.createElement('img');
-    img.alt = options.revealAlt ? (meta.sceneCaption || word) : '';
+    img.alt = options.revealAlt ? (captionText || word) : '';
     img.decoding = 'async';
     img.dataset.word = word;
 
@@ -1641,7 +1879,7 @@
       text: 'Illustration unavailable for this entry.'
     });
 
-    const primaryUrl = resolveImageUrl(word, meta);
+    const primaryUrl = pack.imgUrl || resolveImageUrl(word, meta);
     const defaultUrl = buildImageUrl(word);
     let triedDefault = primaryUrl === defaultUrl;
 
@@ -1654,6 +1892,20 @@
       if (seq !== appState.renderSeq || img.dataset.word !== word) return;
       if (!triedDefault) {
         triedDefault = true;
+        if (isThemedClean && !meta.cleanImg) {
+          const fallbackKind = meta.imgKind || 'wide';
+          if (fallbackKind === 'wide' && (options.mode !== 'back' || appState.prefs.cropBackLegacy)) {
+            wrap.classList.add('legacy-crop');
+          } else if (fallbackKind === 'square' || fallbackKind === 'portrait') {
+            if (options.mode === 'back') wrap.classList.add('contain');
+            else {
+              img.removeAttribute('src');
+              wrap.hidden = true;
+              fallback.hidden = true;
+              return;
+            }
+          }
+        }
         img.src = defaultUrl;
         return;
       }
@@ -1670,8 +1922,8 @@
     }
 
     const figChildren = [wrap, fallback];
-    if (options.showCaption && isClean && meta.sceneCaption) {
-      figChildren.push(el('figcaption', { className: 'scene-caption', text: meta.sceneCaption }));
+    if (options.showCaption && isClean && captionText) {
+      figChildren.push(el('figcaption', { className: 'scene-caption', text: captionText }));
     }
     if (isOutlier && options.mode === 'back' && options.expandLegacy) {
       figChildren.push(el('div', { className: 'legacy-disclosure-wrap' }, [
@@ -1791,6 +2043,9 @@
     let newCount = 0;
     let mastered = 0;
     let illustrated = 0;
+    let themePack = 0;
+    const activeTheme = appState.prefs.culturalTheme;
+    const previewActive = isPreviewPackTheme(activeTheme);
     for (let i = 0; i < dataset.words.length; i++) {
       const w = dataset.words[i];
       const c = getCard(w);
@@ -1798,12 +2053,14 @@
       if (isDueOrLearning(c, now)) due += 1;
       if (isMastered(c)) mastered += 1;
       if (getMeta(w).cleanImg) illustrated += 1;
+      if (previewActive && getThemePackEntry(w, activeTheme)) themePack += 1;
     }
-    return { all: dataset.words.length, due, new: newCount, mastered, illustrated };
+    return { all: dataset.words.length, due, new: newCount, mastered, illustrated, themePack };
   }
 
   function getFilteredWords(filter = appState.prefs.activeFilter, now = Date.now()) {
     const list = [];
+    const activeTheme = appState.prefs.culturalTheme;
     for (let i = 0; i < dataset.words.length; i++) {
       const w = dataset.words[i];
       const c = getCard(w);
@@ -1812,20 +2069,36 @@
       else if (filter === 'new' && c.state === 'new') list.push(w);
       else if (filter === 'mastered' && isMastered(c)) list.push(w);
       else if (filter === 'illustrated' && getMeta(w).cleanImg) list.push(w);
+      else if (filter === 'themePack' && isPreviewPackTheme(activeTheme) && getThemePackEntry(w, activeTheme)) list.push(w);
     }
     return list;
   }
 
+  function orderWordList(list) {
+    if (appState.prefs.orderMode === 'smart') {
+      return buildSmartOrder(list, 0);
+    }
+    return list.slice();
+  }
+
   function rebuildQueue(resetIndex = true, keepCurrentWord = null) {
     const filtered = getFilteredWords(appState.prefs.activeFilter);
+    const activeTheme = appState.prefs.culturalTheme;
     let ordered;
     if (appState.usingShuffle) {
       const rng = mulberry32(fnv1a32(`shuf:${appState.shuffleSeed}:${appState.prefs.activeFilter}`));
       ordered = shuffleDeterministic(filtered, rng);
-    } else if (appState.prefs.orderMode === 'smart') {
-      ordered = buildSmartOrder(filtered, 0);
+    } else if (isPreviewPackTheme(activeTheme)) {
+      const packWords = [];
+      const otherWords = [];
+      for (let i = 0; i < filtered.length; i++) {
+        const w = filtered[i];
+        if (getThemePackEntry(w, activeTheme)) packWords.push(w);
+        else otherWords.push(w);
+      }
+      ordered = [...orderWordList(packWords), ...orderWordList(otherWords)];
     } else {
-      ordered = filtered.slice();
+      ordered = orderWordList(filtered);
     }
     appState.queue = ordered;
     appState.deckComplete = ordered.length === 0;
@@ -1846,6 +2119,7 @@
     if (filter === 'new') return c.state === 'new';
     if (filter === 'mastered') return isMastered(c);
     if (filter === 'illustrated') return getMeta(w).cleanImg;
+    if (filter === 'themePack') return isPreviewPackTheme() && Boolean(getThemePackEntry(w, appState.prefs.culturalTheme));
     return false;
   }
 
@@ -1915,11 +2189,22 @@
 
   function createViSection(word, meta, card, context) {
     // context: { isRevealed, isOpen, onToggle, idSuffix }
-    if (!isViThemeActive()) return null;
-    if (!meta.vi || appState.prefs.viMode === 'off') return null;
     if (!context.isRevealed) return null;
+    const pack = getActiveLangPack(word);
+    if (pack.themeId === 'global') return null;
 
-    const themeCfg = getActiveThemeConfig();
+    if (pack.isPreviewFallback) {
+      const packCount = getThemePackWordCount(pack.themeId) || 50;
+      return el('div', { className: 'preview-pack-note' }, [
+        el('span', {
+          className: 'preview-pack-pill',
+          text: `Preview deck: full ${pack.englishName} pack on ${packCount} starter cards`
+        })
+      ]);
+    }
+
+    if (!pack.hasPack || !pack.gloss || appState.prefs.viMode === 'off') return null;
+
     const wrap = el('div', { className: 'vi-section' });
     const panelId = `viPanel-${context.idSuffix}`;
 
@@ -1930,19 +2215,19 @@
           className: 'btn btn-secondary btn-sm vi-reveal-btn',
           'aria-expanded': String(Boolean(context.isOpen)),
           'aria-controls': panelId,
-          text: `${context.isOpen ? themeCfg.meaningButtonHide : themeCfg.meaningButtonShow} · [V]`,
+          text: `${context.isOpen ? 'Hide' : 'Show'} ${pack.buttonLabel} · [V]`,
           onClick: context.onToggle
         }),
         el('button', {
           type: 'button',
           className: 'btn btn-ghost btn-sm vi-pref-btn',
-          title: 'Show Vietnamese meaning automatically on card backs',
-          'aria-label': 'Always show Vietnamese meaning on card backs',
+          title: `Show ${pack.englishName} meaning automatically on card backs`,
+          'aria-label': `Always show ${pack.englishName} meaning on card backs`,
           text: 'Always show',
           onClick: () => {
             appState.prefs.viMode = 'on';
             savePrefs();
-            showToast('Vietnamese meaning will now show automatically on card backs.');
+            showToast(`${pack.englishName} meaning will now show automatically on card backs.`);
             renderActiveMode();
           }
         })
@@ -1954,15 +2239,15 @@
     if (showBox) {
       const boxHeader = el('div', { className: 'vi-box-header' }, [
         el('span', { className: 'field-label' }, [
-          el('span', { lang: 'vi', text: 'Tiếng Việt' }),
-          document.createTextNode(' · Vietnamese Meaning')
+          el('span', { lang: pack.langAttr, text: pack.nativeName }),
+          document.createTextNode(` · ${pack.englishName} Meaning`)
         ]),
         appState.prefs.viMode === 'on'
           ? el('button', {
               type: 'button',
               className: 'btn btn-ghost btn-sm vi-pref-btn',
-              title: 'Hide Vietnamese meaning until you tap to reveal',
-              'aria-label': 'Switch Vietnamese meaning to show on tap',
+              title: `Hide ${pack.englishName} meaning until you tap to reveal`,
+              'aria-label': `Switch ${pack.englishName} meaning to show on tap`,
               text: 'On tap',
               onClick: () => {
                 appState.prefs.viMode = 'tap';
@@ -1970,7 +2255,7 @@
                 appState.clozeViShown = false;
                 if (appState.sprint) appState.sprint.currentViOpen = false;
                 savePrefs();
-                showToast('Vietnamese meaning set to show on tap.');
+                showToast(`${pack.englishName} meaning set to show on tap.`);
                 renderActiveMode();
               }
             })
@@ -1978,10 +2263,10 @@
       ]);
       const boxChildren = [
         boxHeader,
-        el('p', { className: 'vi-gloss', lang: 'vi', text: meta.vi })
+        el('p', { className: 'vi-gloss', lang: pack.langAttr, text: pack.gloss })
       ];
-      if (meta.vi_tip) {
-        boxChildren.push(el('p', { className: 'vi-tip', lang: 'vi', text: meta.vi_tip }));
+      if (pack.tip) {
+        boxChildren.push(el('p', { className: 'vi-tip', lang: pack.langAttr, text: pack.tip }));
       }
       wrap.appendChild(el('div', { className: 'vi-box', id: panelId }, boxChildren));
     } else {
@@ -2075,9 +2360,12 @@
       counter.textContent = '0 / 0';
       updateProgressBar(0, 1);
       const isIllus = appState.prefs.activeFilter === 'illustrated';
+      const isPack = appState.prefs.activeFilter === 'themePack';
       const msg = isIllus
         ? 'No upgraded illustrations are registered yet.'
-        : 'No cards match this filter right now.';
+        : (isPack
+          ? 'No starter pack cards are available for this theme yet.'
+          : 'No cards match this filter right now.');
       mount.replaceChildren(el('div', { className: 'empty-card' }, [
         el('h2', { className: 'panel-title', text: 'Nothing in this queue' }),
         el('p', { className: 'setting-desc', text: msg }),
@@ -2207,6 +2495,7 @@
       renderActiveMode();
     });
 
+    const pack = getActiveLangPack(word);
     const article = el('article', { className: 'study-card is-entering' });
 
     if (!isFlipped) {
@@ -2250,7 +2539,8 @@
         if (imgFig) hintChildren.push(imgFig);
 
         const blankTry = blankSentence(sGlobal, word, meta, []);
-        const blankAlt = blankTry.ok ? blankTry : blankSentence(sViet, word, meta, []);
+        const altSentence = pack.sentence || '';
+        const blankAlt = blankTry.ok ? blankTry : (altSentence ? blankSentence(altSentence, word, meta, []) : { ok: false });
         if (blankAlt.ok) {
           const p = el('p', { className: 'hint-snippet' });
           renderBlankedText(p, blankAlt.text);
@@ -2277,7 +2567,7 @@
       return article;
     }
 
-    // Back face — calm hierarchy: Visual -> Headword + Definition -> Examples -> Vietnamese Meaning -> Compact Metadata
+    // Back face — calm hierarchy: Visual -> Headword + Definition -> Examples -> Native Meaning -> Compact Metadata
     const imgFig = createSafeImageFigure(word, meta, {
       mode: 'back',
       revealAlt: true,
@@ -2308,11 +2598,12 @@
       el('p', { className: 'definition-text', text: def })
     ];
 
-    const themeCfg = getActiveThemeConfig();
     const sentsStack = el('div', { className: 'sentences-stack' });
     if (sGlobal) sentsStack.appendChild(createSentenceBlock('Global Example', sGlobal, word, meta));
-    if (sViet) sentsStack.appendChild(createSentenceBlock(themeCfg.exampleLabel, sViet, word, meta));
-    if (sGlobal || sViet) bodyChildren.push(sentsStack);
+    if (pack.sentence && pack.exampleLabel) {
+      sentsStack.appendChild(createSentenceBlock(pack.exampleLabel, pack.sentence, word, meta));
+    }
+    if (sGlobal || (pack.sentence && pack.exampleLabel)) bodyChildren.push(sentsStack);
 
     const viSec = createViSection(word, meta, card, {
       isRevealed: true,
@@ -2437,12 +2728,16 @@
     }
     const card = getCard(word);
     const meta = getMeta(word);
+    const pack = getActiveLangPack(word);
     const options = buildClozeOptions(word, card.reps);
-    const [s0, s1] = getSentences(word);
+    const [s0] = getSentences(word);
+    const s1 = pack.sentence || '';
 
-    // Deterministic sentence alternation; prefer Global first on unseen cards in English-only theme
+    // Deterministic sentence alternation; prefer Global first on English-only theme or when no themed sentence exists
     let primaryIdx;
-    if (!isViThemeActive() && card.reps === 0) {
+    if (!s1) {
+      primaryIdx = 0;
+    } else if (pack.themeId === 'global' && card.reps === 0) {
       primaryIdx = 0;
     } else {
       primaryIdx = card.lastSentIdx === 1 ? 0 : 1;
@@ -2451,8 +2746,8 @@
     const sents = [s0, s1];
 
     let chosenIdx = primaryIdx;
-    let blankRes = blankSentence(sents[primaryIdx], word, meta, options);
-    if (!blankRes.ok) {
+    let blankRes = sents[primaryIdx] ? blankSentence(sents[primaryIdx], word, meta, options) : { ok: false, text: '', count: 0 };
+    if (!blankRes.ok && sents[altIdx]) {
       chosenIdx = altIdx;
       blankRes = blankSentence(sents[altIdx], word, meta, options);
     }
@@ -2563,7 +2858,7 @@
 
   function buildClozeNode(word, meta, card, options, promptObj, ctx) {
     const idSuffix = ctx.idSuffix || 'cloze';
-    const themeCfg = getActiveThemeConfig();
+    const pack = getActiveLangPack(word);
     const article = el('article', { className: 'study-card is-entering' });
 
     // Image only shown when cleanImg (or user explicitly opted into legacy cropped widescreens)
@@ -2581,7 +2876,7 @@
     if (promptObj && promptObj.kind === 'sentence') {
       badges.appendChild(el('span', {
         className: 'srs-badge',
-        text: promptObj.sentIdx === 0 ? 'Global Example' : themeCfg.exampleLabel
+        text: promptObj.sentIdx === 0 ? 'Global Example' : (pack.exampleLabel || 'Everyday Example')
       }));
     } else {
       badges.appendChild(el('span', { className: 'srs-badge', text: 'Definition Prompt' }));
@@ -2615,11 +2910,12 @@
           onClick: ctx.onHint
         })
       ];
-      if (isViThemeActive() && meta.vi && appState.prefs.viMode !== 'off') {
+      const canShowNativeHint = hasNativeLangTheme() && pack.hasPack && Boolean(pack.gloss) && appState.prefs.viMode !== 'off';
+      if (canShowNativeHint) {
         hintBtns.push(el('button', {
           type: 'button',
           className: 'btn btn-ghost btn-sm',
-          text: `${themeCfg.hintLabel} · [Shift+V]`,
+          text: `${pack.hintLabel} · [Shift+V]`,
           disabled: ctx.hintLevel >= 2,
           onClick: ctx.onRevealVi
         }));
@@ -2640,10 +2936,10 @@
           ? `Phrase hint: ${maskedColloc}`
           : `Starts with "${word.slice(0, 1).toUpperCase()}" (${word.length} letters)`;
         const hintLines = [el('p', { className: 'hint-snippet', text: partner })];
-        if (ctx.hintLevel >= 2 && isViThemeActive() && meta.vi) {
+        if (ctx.hintLevel >= 2 && canShowNativeHint) {
           hintLines.push(el('p', { className: 'vi-gloss' }, [
-            el('span', { className: 'field-label', lang: 'vi', text: 'Tiếng Việt: ' }),
-            el('span', { lang: 'vi', text: meta.vi })
+            el('span', { className: 'field-label', lang: pack.langAttr, text: `${pack.nativeName}: ` }),
+            el('span', { lang: pack.langAttr, text: pack.gloss })
           ]));
         }
         bodyChildren.push(el('div', { className: 'hint-panel' }, hintLines));
@@ -2763,13 +3059,13 @@
   }
 
   function triggerClozeViHint() {
-    if (appState.clozeAnswered || !isViThemeActive() || appState.prefs.viMode === 'off') return;
-    const meta = getMeta(appState.clozeWord);
-    if (!meta.vi) return;
+    if (appState.clozeAnswered || !hasNativeLangTheme() || appState.prefs.viMode === 'off') return;
+    const pack = getActiveLangPack(appState.clozeWord);
+    if (!pack.hasPack || !pack.gloss) return;
     appState.clozeHintLevel = 2;
     appState.clozeHintUsed = true;
     appState.clozeViShown = true;
-    announce('Vietnamese hint revealed. Maximum grade capped at Hard.');
+    announce(`${pack.englishName} hint revealed. Maximum grade capped at Hard.`);
     renderCloze();
   }
 
@@ -2888,18 +3184,24 @@
     if (item.phase === 'cloze') {
       const card = getCard(item.word);
       const meta = getMeta(item.word);
+      const pack = getActiveLangPack(item.word);
       const options = buildClozeOptions(item.word, card.reps + item.retries);
-      const [s0, s1] = getSentences(item.word);
-      const idx = (!isViThemeActive() && card.reps === 0) ? 0 : (card.lastSentIdx === 1 ? 0 : 1);
-      let res = blankSentence(idx === 0 ? s0 : s1, item.word, meta, options);
+      const [s0] = getSentences(item.word);
+      const s1 = pack.sentence || '';
+      let idx;
+      if (!s1) idx = 0;
+      else if (pack.themeId === 'global' && card.reps === 0) idx = 0;
+      else idx = card.lastSentIdx === 1 ? 0 : 1;
+      const sents = [s0, s1];
+      let res = sents[idx] ? blankSentence(sents[idx], item.word, meta, options) : { ok: false, text: '', count: 0 };
       let usedIdx = idx;
-      if (!res.ok) {
+      if (!res.ok && sents[1 - idx]) {
         usedIdx = 1 - idx;
-        res = blankSentence(usedIdx === 0 ? s0 : s1, item.word, meta, options);
+        res = blankSentence(sents[usedIdx], item.word, meta, options);
       }
       sp.clozeOptions = options;
       sp.clozePromptObj = res.ok
-        ? { kind: 'sentence', blanked: res.text, rawSentence: usedIdx === 0 ? s0 : s1, sentIdx: usedIdx }
+        ? { kind: 'sentence', blanked: res.text, rawSentence: sents[usedIdx], sentIdx: usedIdx }
         : { kind: 'definition', defText: getDef(item.word), rawSentence: s0 || s1, sentIdx: 0 };
     }
   }
@@ -3232,11 +3534,12 @@
           renderSprint();
         },
         onRevealVi: () => {
-          if (sp.clozeAnswered || !isViThemeActive() || appState.prefs.viMode === 'off' || !meta.vi) return;
+          const pack = getActiveLangPack(word);
+          if (sp.clozeAnswered || !hasNativeLangTheme() || appState.prefs.viMode === 'off' || !pack.hasPack || !pack.gloss) return;
           sp.clozeHintLevel = 2;
           sp.currentHintUsed = true;
           sp.currentViOpen = true;
-          announce('Vietnamese hint revealed. Maximum grade capped at Hard.');
+          announce(`${pack.englishName} hint revealed. Maximum grade capped at Hard.`);
           renderSprint();
         },
         onToggleFeedbackVi: () => {
@@ -3336,31 +3639,48 @@
       ])
     ]);
 
+    const allCountStr = counts.all.toLocaleString();
+    const illusCountStr = counts.illustrated.toLocaleString();
+    const hiCount = getThemePackWordCount('hi') || 50;
+    const zhCount = getThemePackWordCount('zh') || 50;
+
     const languageCard = el('section', { className: 'about-card' }, [
-      el('h2', { className: 'about-section-title', text: 'Vietnamese Support & Cultural Themes' }),
+      el('h2', { className: 'about-section-title', text: 'Cultural Themes & Native-Language Support' }),
       el('p', {
         className: 'about-body',
         text: 'Each word separates relatable English usage from native-language meaning so your brain strengthens English recall first:'
       }),
       el('ul', { className: 'about-list' }, [
         el('li', null, [
-          el('strong', { text: 'Everyday Vietnam Examples: ' }),
-          document.createTextNode('Written in natural English using familiar modern settings (offices, cafés, transit, universities) — paired alongside a Global Example.')
+          el('strong', { text: 'Everyday Cultural Examples: ' }),
+          document.createTextNode('Written in natural English using familiar modern settings across Vietnam, India, or China — paired alongside a Global Example.')
         ]),
         el('li', null, [
-          el('strong', { text: 'Tiếng Việt & Từ Hán-Việt Meaning Box: ' }),
-          document.createTextNode('Provides the Vietnamese meaning and Sino-Vietnamese register bridge where helpful. Hidden on the card back until you tap "Show Vietnamese meaning" (or press V) by default, and switchable to Always show or Hide anytime.')
+          el('strong', { text: 'Native-Language Meaning Bridge: ' }),
+          document.createTextNode('Provides Vietnamese (Tiếng Việt & Từ Hán-Việt), Hindi (हिन्दी), or Chinese (中文) meanings and register tips. Hidden on the card back until you tap to reveal (or press V) by default, and switchable to Always show or Hide anytime in Settings.')
         ]),
         el('li', null, [
-          el('strong', { text: 'Upcoming Language Theme Packs: ' }),
-          document.createTextNode('Switch between Vietnamese and English only (Global) in Settings. The same cultural theme system is designed to welcome Hindi and Chinese theme packs next, tailoring example contexts, meaning bridges, and themed illustrations.')
+          el('strong', { text: 'Live Cultural Theme Packs: ' }),
+          document.createTextNode(`Switch anytime in Settings between Vietnamese (${allCountStr} cards), Hindi (${hiCount}-card preview — live in Settings!), Chinese (${zhCount}-card preview — live in Settings!), and English only (Global). Preview themes automatically place their ${hiCount} starter cards first and add a pack filter in Deck options.`)
         ])
       ]),
       el('div', { className: 'about-theme-pills', 'aria-label': 'Cultural theme availability' }, [
-        el('span', { className: 'about-theme-pill' + (activeTheme === 'vi' ? ' is-active' : ''), text: activeTheme === 'vi' ? 'Vietnamese · Active' : 'Vietnamese · Available' }),
-        el('span', { className: 'about-theme-pill' + (activeTheme === 'global' ? ' is-active' : ''), text: activeTheme === 'global' ? 'English only (Global) · Active' : 'English only (Global) · Available' }),
-        el('span', { className: 'about-theme-pill', text: 'Hindi · Coming soon' }),
-        el('span', { className: 'about-theme-pill', text: 'Chinese · Coming soon' })
+        el('span', {
+          className: 'about-theme-pill' + (activeTheme === 'vi' ? ' is-active' : ''),
+          text: `Vietnamese (${allCountStr} cards)${activeTheme === 'vi' ? ' · Active' : ''}`
+        }),
+        el('span', {
+          className: 'about-theme-pill' + (activeTheme === 'hi' ? ' is-active' : ''),
+          text: `Hindi (${hiCount}-card preview — live in Settings!)${activeTheme === 'hi' ? ' · Active' : ''}`
+        }),
+        el('span', {
+          className: 'about-theme-pill' + (activeTheme === 'zh' ? ' is-active' : ''),
+          text: `Chinese (${zhCount}-card preview — live in Settings!)${activeTheme === 'zh' ? ' · Active' : ''}`
+        }),
+        el('span', {
+          className: 'about-theme-pill' + (activeTheme === 'global' ? ' is-active' : ''),
+          text: `English only (Global)${activeTheme === 'global' ? ' · Active' : ''}`
+        })
       ]),
       el('div', { className: 'cta-row' }, [
         el('button', {
@@ -3413,19 +3733,23 @@
       ...makeShortcutRow([{ kbd: '←' }, { text: ' ' }, { kbd: '→' }], 'Previous / Next card'),
       ...makeShortcutRow([{ kbd: '1' }, { text: '–' }, { kbd: '4' }], 'Grade card / Pick Context Quiz choice'),
       ...makeShortcutRow([{ kbd: 'H' }], 'Toggle hint (caps grade at Hard)'),
-      ...makeShortcutRow([{ kbd: 'V' }], 'Show or hide Vietnamese meaning on card back'),
-      ...makeShortcutRow([{ kbd: 'Shift' }, { text: '+' }, { kbd: 'V' }], 'Show Vietnamese hint in Context Quiz (caps at Hard)'),
+      ...makeShortcutRow([{ kbd: 'V' }], 'Show or hide native-language meaning on card back'),
+      ...makeShortcutRow([{ kbd: 'Shift' }, { text: '+' }, { kbd: 'V' }], 'Show native-language hint in Context Quiz (caps at Hard)'),
       ...makeShortcutRow([{ kbd: 'S' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'S' }], 'Listen to word (normal / slow)'),
       ...makeShortcutRow([{ kbd: 'A' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'A' }], 'Listen to example sentence (normal / slow)'),
       ...makeShortcutRow([{ kbd: '/' }], 'Search vocabulary from anywhere'),
       ...makeShortcutRow([{ kbd: 'Esc' }], 'Close settings, clear search, or hide hint')
     ];
 
+    const artSummary = (counts.all > 0 && counts.illustrated >= counts.all)
+      ? `All ${illusCountStr} of ${allCountStr} cards feature newly upgraded, text-free 16:9 editorial illustrations (plus ${hiCount} India-themed and ${zhCount} China-themed starter illustrations available in Settings).`
+      : `${illusCountStr} of ${allCountStr} cards currently feature newly upgraded, text-free 16:9 editorial illustrations (filterable anytime under Deck options → New Art), alongside ${hiCount}-card Hindi and ${zhCount}-card Chinese themed preview packs. Older archive illustrations are automatically cropped or hidden before you reveal an answer so they never spoil a word.`;
+
     const artAndShortcutsCard = el('section', { className: 'about-card' }, [
       el('h2', { className: 'about-section-title', text: 'Artwork & Keyboard Shortcuts' }),
       el('p', {
         className: 'about-body',
-        text: `${counts.illustrated} of ${counts.all.toLocaleString()} cards currently feature newly upgraded, text-free 16:9 editorial illustrations (filterable anytime under Deck options → New Art). Older archive illustrations are automatically cropped or hidden before you reveal an answer so they never spoil a word.`
+        text: artSummary
       }),
       el('hr', { className: 'about-divider' }),
       el('h3', { className: 'setting-heading', text: 'Keyboard Shortcuts' }),
@@ -3548,11 +3872,22 @@
       ['countDue', counts.due],
       ['countNew', counts.new],
       ['countMastered', counts.mastered],
-      ['countIllustrated', counts.illustrated]
+      ['countIllustrated', counts.illustrated],
+      ['countThemePack', counts.themePack]
     ];
     for (let i = 0; i < map.length; i++) {
       const node = document.getElementById(map[i][0]);
       if (node) node.textContent = String(map[i][1]);
+    }
+    const activeTheme = appState.prefs.culturalTheme;
+    const themeCfg = getActiveThemeConfig();
+    const packBtn = document.getElementById('themePackFilterBtn');
+    const packLbl = document.getElementById('themePackFilterLabel');
+    if (packBtn) {
+      packBtn.hidden = !isPreviewPackTheme(activeTheme);
+    }
+    if (packLbl && themeCfg.packFilterLabel) {
+      packLbl.textContent = themeCfg.packFilterLabel;
     }
     document.querySelectorAll('.filter-pill').forEach(btn => {
       btn.setAttribute('aria-pressed', String(btn.dataset.filter === appState.prefs.activeFilter));
@@ -3567,8 +3902,15 @@
     const optLbl = document.getElementById('deckOptionsLabel');
     if (optBtn && optLbl) {
       const isNewArt = appState.prefs.activeFilter === 'illustrated';
-      optBtn.dataset.hasActive = String(isNewArt);
-      optLbl.textContent = isNewArt ? 'Deck options · New Art' : 'Deck options';
+      const isPackFilter = appState.prefs.activeFilter === 'themePack' && isPreviewPackTheme(activeTheme);
+      optBtn.dataset.hasActive = String(isNewArt || isPackFilter);
+      if (isPackFilter) {
+        optLbl.textContent = `Deck options · ${themeCfg.packFilterLabel}`;
+      } else if (isNewArt) {
+        optLbl.textContent = 'Deck options · New Art';
+      } else {
+        optLbl.textContent = 'Deck options';
+      }
     }
     const sub = document.getElementById('deckSubtitle');
     if (sub) {
@@ -3576,9 +3918,10 @@
     }
     const searchLbl = document.getElementById('searchInputLabel');
     if (searchLbl) {
-      searchLbl.textContent = isViThemeActive()
-        ? 'Search vocabulary, definitions, synonyms, or Vietnamese'
-        : 'Search vocabulary, definitions, or synonyms';
+      if (activeTheme === 'vi') searchLbl.textContent = 'Search vocabulary, definitions, synonyms, or Vietnamese';
+      else if (activeTheme === 'hi') searchLbl.textContent = 'Search vocabulary, definitions, synonyms, or Hindi';
+      else if (activeTheme === 'zh') searchLbl.textContent = 'Search vocabulary, definitions, synonyms, or Chinese';
+      else searchLbl.textContent = 'Search vocabulary, definitions, or synonyms';
     }
   }
 
@@ -3721,8 +4064,13 @@
       list.replaceChildren(el('li', { className: 'search-empty', text: `No matches for “${q}”.` }));
       announce(`No search matches for ${q}.`);
     } else {
-      list.replaceChildren(...matches.map(m =>
-        el('li', null, [
+      list.replaceChildren(...matches.map(m => {
+        const snippetChildren = [document.createTextNode(m.def)];
+        if (m.gloss) {
+          snippetChildren.push(document.createTextNode(' — '));
+          snippetChildren.push(el('span', m.glossLang ? { lang: m.glossLang, text: m.gloss } : { text: m.gloss }));
+        }
+        return el('li', null, [
           el('button', {
             type: 'button',
             className: 'search-item',
@@ -3732,10 +4080,10 @@
               el('span', { className: 'search-word', text: m.word }),
               el('span', { className: 'search-tags' }, m.tags.map(tg => el('span', { className: 'match-tag', text: tg })))
             ]),
-            el('span', { className: 'search-snippet', text: m.vi ? `${m.def} — ${m.vi}` : m.def })
+            el('span', { className: 'search-snippet' }, snippetChildren)
           ])
-        ])
-      ));
+        ]);
+      }));
     }
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
@@ -3770,6 +4118,27 @@
   function syncSettingsControls() {
     const setVal = (id, val) => { const n = document.getElementById(id); if (n) n.value = String(val); };
     const setChk = (id, val) => { const n = document.getElementById(id); if (n) n.checked = Boolean(val); };
+
+    const themeSelect = document.getElementById('prefCulturalTheme');
+    if (themeSelect) {
+      const allCount = dataset.words.length || 1263;
+      const hiCount = getThemePackWordCount('hi') || 50;
+      const zhCount = getThemePackWordCount('zh') || 50;
+      const labels = {
+        vi: `Vietnamese (Full · ${allCount.toLocaleString()} cards)`,
+        hi: `Hindi (Preview · ${hiCount} cards)`,
+        zh: `Chinese (Preview · ${zhCount} cards)`,
+        global: 'English only (Global)'
+      };
+      for (let i = 0; i < themeSelect.options.length; i++) {
+        const opt = themeSelect.options[i];
+        if (hasOwn(labels, opt.value)) {
+          opt.textContent = labels[opt.value];
+          opt.disabled = false;
+        }
+      }
+    }
+
     setVal('prefCulturalTheme', appState.prefs.culturalTheme);
     setVal('prefTheme', appState.prefs.theme);
     setVal('prefViMode', appState.prefs.viMode);
@@ -3783,13 +4152,13 @@
     const viRow = document.getElementById('prefViModeRow');
     const viSelect = document.getElementById('prefViMode');
     const viDesc = document.getElementById('prefViModeDesc');
-    const viActive = isViThemeActive();
-    if (viRow) viRow.classList.toggle('is-disabled', !viActive);
-    if (viSelect) viSelect.disabled = !viActive;
+    const nativeActive = hasNativeLangTheme();
+    if (viRow) viRow.classList.toggle('is-disabled', !nativeActive);
+    if (viSelect) viSelect.disabled = !nativeActive;
     if (viDesc) {
-      viDesc.textContent = viActive
+      viDesc.textContent = nativeActive
         ? 'Always hidden on the card front so your brain tries English recall first.'
-        : 'Switch Cultural Theme to Vietnamese above to show Vietnamese meanings.';
+        : 'Switch Cultural Theme to Vietnamese, Hindi, or Chinese above to show native-language meanings.';
     }
 
     const stats = document.getElementById('storageStatsText');
@@ -4049,10 +4418,13 @@
       } else if (low === 'h' && !appState.flipped) {
         e.preventDefault();
         toggleFlashcardHint();
-      } else if (low === 'v' && !e.shiftKey && appState.flipped && isViThemeActive() && appState.prefs.viMode === 'tap') {
-        e.preventDefault();
-        appState.viRevealed = !appState.viRevealed;
-        renderFlashcard();
+      } else if (low === 'v' && !e.shiftKey && appState.flipped && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
+        const pack = getActiveLangPack(word);
+        if (pack.hasPack && pack.gloss) {
+          e.preventDefault();
+          appState.viRevealed = !appState.viRevealed;
+          renderFlashcard();
+        }
       } else if (low === 's') {
         e.preventDefault();
         speakWord(word, e.shiftKey);
@@ -4081,7 +4453,7 @@
         } else if (low === 'h') {
           e.preventDefault();
           triggerClozeHint();
-        } else if (low === 'v' && e.shiftKey && isViThemeActive() && appState.prefs.viMode !== 'off') {
+        } else if (low === 'v' && e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode !== 'off') {
           e.preventDefault();
           triggerClozeViHint();
         }
@@ -4090,10 +4462,13 @@
           e.preventDefault();
           const ok = appState.clozeChosen === appState.clozeWord;
           confirmClozeGrade(!ok ? 1 : (appState.clozeHintUsed ? 2 : 3));
-        } else if (low === 'v' && !e.shiftKey && isViThemeActive() && appState.prefs.viMode === 'tap') {
-          e.preventDefault();
-          appState.clozeViShown = !appState.clozeViShown;
-          renderCloze();
+        } else if (low === 'v' && !e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
+          const pack = getActiveLangPack(appState.clozeWord);
+          if (pack.hasPack && pack.gloss) {
+            e.preventDefault();
+            appState.clozeViShown = !appState.clozeViShown;
+            renderCloze();
+          }
         } else if (low === 's') {
           e.preventDefault();
           speakWord(appState.clozeWord, e.shiftKey);
@@ -4136,23 +4511,29 @@
             sp.currentHintUsed = true;
             announce('Hint shown. Maximum grade capped at Hard.');
             renderSprint();
-          } else if (low === 'v' && e.shiftKey && isViThemeActive() && appState.prefs.viMode !== 'off' && getMeta(item.word).vi) {
-            e.preventDefault();
-            sp.clozeHintLevel = 2;
-            sp.currentHintUsed = true;
-            sp.currentViOpen = true;
-            announce('Vietnamese hint revealed. Maximum grade capped at Hard.');
-            renderSprint();
+          } else if (low === 'v' && e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode !== 'off') {
+            const pack = getActiveLangPack(item.word);
+            if (pack.hasPack && pack.gloss) {
+              e.preventDefault();
+              sp.clozeHintLevel = 2;
+              sp.currentHintUsed = true;
+              sp.currentViOpen = true;
+              announce(`${pack.englishName} hint revealed. Maximum grade capped at Hard.`);
+              renderSprint();
+            }
           }
         } else {
           if (key === 'Enter' || key === ' ') {
             e.preventDefault();
             const ok = sp.clozeChosen === item.word;
             finishSprintStep(item, !ok ? 1 : (sp.currentHintUsed ? 2 : 3), 'cloze', sp.currentHintUsed);
-          } else if (low === 'v' && !e.shiftKey && isViThemeActive() && appState.prefs.viMode === 'tap') {
-            e.preventDefault();
-            sp.currentViOpen = !sp.currentViOpen;
-            renderSprint();
+          } else if (low === 'v' && !e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
+            const pack = getActiveLangPack(item.word);
+            if (pack.hasPack && pack.gloss) {
+              e.preventDefault();
+              sp.currentViOpen = !sp.currentViOpen;
+              renderSprint();
+            }
           } else if (low === 's') {
             e.preventDefault();
             speakWord(item.word, e.shiftKey);
@@ -4182,10 +4563,13 @@
             announce('Hint opened. Maximum grade capped at Hard.');
           }
           renderSprint();
-        } else if (low === 'v' && !e.shiftKey && sp.currentFlipped && isViThemeActive() && appState.prefs.viMode === 'tap') {
-          e.preventDefault();
-          sp.currentViOpen = !sp.currentViOpen;
-          renderSprint();
+        } else if (low === 'v' && !e.shiftKey && sp.currentFlipped && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
+          const pack = getActiveLangPack(item.word);
+          if (pack.hasPack && pack.gloss) {
+            e.preventDefault();
+            sp.currentViOpen = !sp.currentViOpen;
+            renderSprint();
+          }
         } else if (low === 'a' && sp.currentFlipped) {
           e.preventDefault();
           const [s0] = getSentences(item.word);
@@ -4208,10 +4592,13 @@
         } else if (low === 's') {
           e.preventDefault();
           speakWord(item.word, e.shiftKey);
-        } else if (low === 'v' && !e.shiftKey && isViThemeActive() && appState.prefs.viMode === 'tap') {
-          e.preventDefault();
-          sp.currentViOpen = !sp.currentViOpen;
-          renderSprint();
+        } else if (low === 'v' && !e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
+          const pack = getActiveLangPack(item.word);
+          if (pack.hasPack && pack.gloss) {
+            e.preventDefault();
+            sp.currentViOpen = !sp.currentViOpen;
+            renderSprint();
+          }
         }
       }
     }
@@ -4303,12 +4690,30 @@
 
     // Settings controls
     document.getElementById('prefCulturalTheme')?.addEventListener('change', e => {
-      appState.prefs.culturalTheme = VALID_CULTURAL_THEMES.has(e.target.value) ? e.target.value : 'vi';
+      const nextTheme = VALID_CULTURAL_THEMES.has(e.target.value) ? e.target.value : 'vi';
+      const curWord = appState.queue[appState.idx] || null;
+      appState.prefs.culturalTheme = nextTheme;
+      appState.usingShuffle = false;
+      if (appState.prefs.activeFilter === 'themePack' && !isPreviewPackTheme(nextTheme)) {
+        appState.prefs.activeFilter = 'all';
+      }
+      appState.flipped = false;
+      appState.hintUsed = false;
+      appState.hintOpen = false;
+      appState.viRevealed = false;
+      appState.legacyBackExpanded = false;
       savePrefs();
+      if (isPreviewPackTheme(nextTheme)) {
+        rebuildQueue(true);
+      } else {
+        rebuildQueue(false, curWord);
+      }
       syncSettingsControls();
       updateFilterCounts();
-      if (appState.prefs.studyMode === 'cloze' && appState.clozeWord && !appState.clozeAnswered) {
-        prepareClozeQuestion(appState.clozeWord, false);
+      if (appState.prefs.studyMode === 'cloze') {
+        prepareClozeQuestion(pickNextClozeWord(), false);
+      } else if (appState.prefs.studyMode === 'sprint' && appState.sprint && !appState.sprint.done && !appState.sprint.clozeAnswered) {
+        prepareCurrentSprintStep();
       }
       renderActiveMode();
     });
@@ -4416,6 +4821,9 @@
       getMeta,
       getDef,
       getSentences,
+      getThemePackEntry,
+      getThemePackWordCount,
+      getActiveLangPack,
       resolveImageUrl,
       fnv1a32,
       mulberry32,
