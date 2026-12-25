@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="description" content="Advanced C1/C2, GRE, and IELTS vocabulary trainer with FSRS-6 spaced repetition, active cloze evaluation, 10-word crash sprints, dual global/Vietnamese context sentences, and diacritic-insensitive search.">
+  <meta name="description" content="Advanced C1/C2, GRE, and IELTS vocabulary trainer with adaptive spaced repetition, context quizzes, 10-word sprints, relatable examples, and Vietnamese meaning bridges.">
   <meta name="color-scheme" content="light dark">
-  <title>vocabcards — C1/C2 Field Manual</title>
+  <title>vocabcards — Advanced English Vocabulary</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Crect x='3' y='4' width='16' height='20' rx='2.5' fill='%23F7F4EC' stroke='%2318181B' stroke-width='1.8'/%3E%3Crect x='10' y='6' width='15' height='18' rx='2.5' fill='%23FFFDF8' stroke='%23C2410C' stroke-width='1.8'/%3E%3Cpath d='M14 11h7M14 15h4.5' stroke='%23C2410C' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='19.5' r='1.7' fill='%2315803D'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -33,18 +33,38 @@
         </span>
         <div>
           <h1 class="brand-title">vocabcards</h1>
-          <p class="brand-sub" id="deckSubtitle">Field Manual · Loading lexicon…</p>
+          <p class="brand-sub" id="deckSubtitle">1,263 advanced English words</p>
         </div>
       </div>
 
-      <div class="header-controls">
-        <button type="button" class="pill-btn vi-toggle" id="viModeBtn" aria-label="Cycle Vietnamese scaffold mode">
-          VI: Tap
-        </button>
-        <div class="streak-pill" id="streakPill" aria-live="polite" title="Effort-based streak (1 sprint or 15 reviews per day; 2 rolling rest days per week)">
-          <span class="streak-dot" aria-hidden="true"></span>
-          <span id="streakText">0-day · 2 rest left</span>
+      <nav class="mode-nav" aria-label="Study modes">
+        <div class="mode-tabs" role="tablist" aria-label="Choose study mode">
+          <button type="button" class="mode-tab" role="tab" id="tabFlashcard" aria-selected="true" aria-controls="panelFlashcard" data-mode="flashcard">
+            Cards
+          </button>
+          <button type="button" class="mode-tab" role="tab" id="tabCloze" aria-selected="false" aria-controls="panelCloze" tabindex="-1" data-mode="cloze">
+            Context Quiz
+          </button>
+          <button type="button" class="mode-tab" role="tab" id="tabSprint" aria-selected="false" aria-controls="panelSprint" tabindex="-1" data-mode="sprint">
+            10-Word Sprint
+          </button>
+          <button type="button" class="mode-tab" role="tab" id="tabAbout" aria-selected="false" aria-controls="panelAbout" tabindex="-1" data-mode="about">
+            About
+          </button>
         </div>
+      </nav>
+
+      <div class="header-controls">
+        <button type="button" class="streak-pill" id="streakPill" hidden aria-label="View study streak and scheduling guide">
+          <span class="streak-flame" aria-hidden="true">🔥</span>
+          <span id="streakText">0d</span>
+        </button>
+        <button type="button" class="icon-btn" id="searchToggleBtn" hidden aria-label="Search vocabulary (shortcut /)" aria-controls="deckToolbar" aria-expanded="false" title="Search (/)">
+          <svg class="icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="M21 21l-4.35-4.35"/>
+          </svg>
+        </button>
         <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="Theme: Auto. Click to switch">
           <svg class="icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/>
@@ -59,51 +79,49 @@
         </button>
       </div>
     </div>
-
-    <nav class="mode-nav" aria-label="Study modes">
-      <div class="mode-tabs" role="tablist" aria-label="Choose study mode">
-        <button type="button" class="mode-tab" role="tab" id="tabFlashcard" aria-selected="true" aria-controls="panelFlashcard" data-mode="flashcard">
-          Cards
-        </button>
-        <button type="button" class="mode-tab" role="tab" id="tabCloze" aria-selected="false" aria-controls="panelCloze" tabindex="-1" data-mode="cloze">
-          Cloze Quiz
-        </button>
-        <button type="button" class="mode-tab" role="tab" id="tabSprint" aria-selected="false" aria-controls="panelSprint" tabindex="-1" data-mode="sprint">
-          10-Word Sprint
-        </button>
-      </div>
-    </nav>
   </header>
 
   <div class="banner-region" id="bannerRegion" aria-live="polite"></div>
 
   <main class="main-shell" id="mainStage">
     <section class="toolbar" id="deckToolbar" aria-label="Deck filters and search">
-      <div class="filter-row" id="filterRow" role="group" aria-label="Filter deck">
-        <button type="button" class="filter-pill" data-filter="all" aria-pressed="true">All <span class="pill-count" id="countAll">0</span></button>
-        <button type="button" class="filter-pill" data-filter="due" aria-pressed="false">Due &amp; Learning <span class="pill-count" id="countDue">0</span></button>
-        <button type="button" class="filter-pill" data-filter="new" aria-pressed="false">New <span class="pill-count" id="countNew">0</span></button>
-        <button type="button" class="filter-pill" data-filter="mastered" aria-pressed="false">Mastered <span class="pill-count" id="countMastered">0</span></button>
-        <button type="button" class="filter-pill" data-filter="illustrated" aria-pressed="false">Illustrated <span class="pill-count" id="countIllustrated">0</span></button>
+      <div class="deck-strip-row">
+        <div class="filter-row" id="filterRow" role="group" aria-label="Filter deck">
+          <button type="button" class="filter-pill" data-filter="all" aria-pressed="true">All <span class="pill-count" id="countAll">0</span></button>
+          <button type="button" class="filter-pill" data-filter="due" aria-pressed="false">Due <span class="pill-count" id="countDue">0</span></button>
+          <button type="button" class="filter-pill" data-filter="new" aria-pressed="false">New <span class="pill-count" id="countNew">0</span></button>
+          <button type="button" class="filter-pill" data-filter="mastered" aria-pressed="false">Mastered <span class="pill-count" id="countMastered">0</span></button>
+        </div>
+
+        <div class="deck-strip-actions">
+          <div class="search-wrap" id="searchWrap">
+            <label class="sr-only" id="searchInputLabel" for="searchInput">Search vocabulary, definitions, synonyms, or Vietnamese</label>
+            <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <input type="search" id="searchInput" class="search-input" placeholder="Search…" autocomplete="off" spellcheck="false" aria-controls="searchResults" aria-expanded="false">
+            <kbd class="search-kbd" aria-hidden="true">/</kbd>
+            <ul class="search-results" id="searchResults" aria-label="Search matches" hidden></ul>
+          </div>
+
+          <button type="button" class="subtle-btn deck-options-btn" id="deckOptionsBtn" aria-expanded="false" aria-controls="deckOptionsTray">
+            <span id="deckOptionsLabel">Deck options</span>
+            <span class="options-chevron" aria-hidden="true">▾</span>
+          </button>
+        </div>
       </div>
 
-      <div class="utility-row">
-        <div class="search-wrap">
-          <label class="sr-only" for="searchInput">Search vocabulary, definitions, synonyms, or Vietnamese</label>
-          <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"/>
-            <path d="M21 21l-4.35-4.35"/>
-          </svg>
-          <input type="search" id="searchInput" class="search-input" placeholder="Search word, meaning, Vietnamese…" autocomplete="off" spellcheck="false" aria-controls="searchResults" aria-expanded="false">
-          <kbd class="search-kbd" aria-hidden="true">/</kbd>
-          <ul class="search-results" id="searchResults" aria-label="Search matches" hidden></ul>
-        </div>
-        <div class="order-controls">
-          <button type="button" class="subtle-btn" id="orderToggleBtn" aria-label="Toggle ordering between Smart Order and alphabetical">
-            Order: Smart
+      <div class="deck-options-tray" id="deckOptionsTray" hidden>
+        <div class="deck-options-group">
+          <button type="button" class="subtle-btn" id="orderToggleBtn" aria-label="Toggle word order between Mixed and alphabetical">
+            Word order: Mixed (avoids look-alikes)
           </button>
           <button type="button" class="subtle-btn" id="shuffleBtn" aria-label="Shuffle active deck">
             Shuffle
+          </button>
+          <button type="button" class="filter-pill" data-filter="illustrated" aria-pressed="false">
+            New Art <span class="pill-count" id="countIllustrated">0</span>
           </button>
         </div>
       </div>
@@ -118,21 +136,25 @@
     <section class="mode-panel" id="panelFlashcard" role="tabpanel" aria-labelledby="tabFlashcard">
       <div class="stage-meta">
         <span class="meta-counter" id="cardCounter">0 / 0</span>
-        <span class="meta-hint">Space: flip · 1–4: grade · H: hint · V: Tiếng Việt</span>
+        <span class="meta-hint">Space to flip · 1–4 to grade</span>
       </div>
       <div id="flashcardMount" class="stage-mount"></div>
     </section>
 
     <section class="mode-panel" id="panelCloze" role="tabpanel" aria-labelledby="tabCloze" hidden>
       <div class="stage-meta">
-        <span class="meta-counter" id="clozeCounter">Active Cloze · Evaluation</span>
-        <span class="meta-hint">1–4: choose · H: hint · Shift+V: VI · Enter: next</span>
+        <span class="meta-counter" id="clozeCounter">Context Quiz · 0 / 0</span>
+        <span class="meta-hint">1–4 to choose · Enter for next</span>
       </div>
       <div id="clozeMount" class="stage-mount"></div>
     </section>
 
     <section class="mode-panel" id="panelSprint" role="tabpanel" aria-labelledby="tabSprint" hidden>
       <div id="sprintMount" class="stage-mount"></div>
+    </section>
+
+    <section class="mode-panel" id="panelAbout" role="tabpanel" aria-labelledby="tabAbout" hidden>
+      <div id="aboutMount" class="stage-mount"></div>
     </section>
   </main>
 
@@ -149,11 +171,40 @@
 
       <div class="modal-body">
         <div class="setting-group">
+          <h3 class="setting-heading">Language &amp; Cultural Theme</h3>
+
+          <div class="setting-row">
+            <div class="setting-label-col">
+              <label for="prefCulturalTheme">Cultural Theme</label>
+              <span class="setting-desc">Tailors example contexts, meaning bridges, and themed illustrations. Hindi &amp; Chinese theme packs are planned next.</span>
+            </div>
+            <select id="prefCulturalTheme" class="setting-select">
+              <option value="vi">Vietnamese (Active)</option>
+              <option value="global">English only (Global)</option>
+              <option value="hi" disabled>Hindi (Coming soon)</option>
+              <option value="zh" disabled>Chinese (Coming soon)</option>
+            </select>
+          </div>
+
+          <div class="setting-row" id="prefViModeRow">
+            <div class="setting-label-col">
+              <label for="prefViMode">Vietnamese meaning on card back</label>
+              <span class="setting-desc" id="prefViModeDesc">Always hidden on the card front so your brain tries English recall first.</span>
+            </div>
+            <select id="prefViMode" class="setting-select">
+              <option value="tap">Show on tap (default)</option>
+              <option value="on">Always show</option>
+              <option value="off">Hide</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-group">
           <h3 class="setting-heading">Display &amp; Study</h3>
 
           <div class="setting-row">
             <div class="setting-label-col">
-              <label for="prefTheme">Theme</label>
+              <label for="prefTheme">Appearance</label>
               <span class="setting-desc">Warm Paper Light or Warm Obsidian Dark.</span>
             </div>
             <select id="prefTheme" class="setting-select">
@@ -165,31 +216,19 @@
 
           <div class="setting-row">
             <div class="setting-label-col">
-              <label for="prefViMode">Vietnamese Bridge</label>
-              <span class="setting-desc">Always hidden pre-reveal to enforce L2 recall.</span>
-            </div>
-            <select id="prefViMode" class="setting-select">
-              <option value="tap">Tap to reveal (default)</option>
-              <option value="on">Show on card back</option>
-              <option value="off">Off (English only)</option>
-            </select>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-label-col">
-              <label for="prefOrder">Deck Ordering</label>
-              <span class="setting-desc">Smart Order disperses look-alike prefixes.</span>
+              <label for="prefOrder">Word Order</label>
+              <span class="setting-desc">Mixed order separates look-alike words so they don't blur together.</span>
             </div>
             <select id="prefOrder" class="setting-select">
-              <option value="smart">Smart Order (dispersed)</option>
-              <option value="az">A → Z (dictionary)</option>
+              <option value="smart">Mixed (avoids look-alikes)</option>
+              <option value="az">A–Z (alphabetical)</option>
             </select>
           </div>
 
           <div class="setting-row">
             <div class="setting-label-col">
               <label for="prefSlowRate">Slow Speech Rate</label>
-              <span class="setting-desc">Exposes word stress and final consonant clusters.</span>
+              <span class="setting-desc">Clarifies word stress and final consonant sounds.</span>
             </div>
             <select id="prefSlowRate" class="setting-select">
               <option value="0.72">0.72× (very clear)</option>
@@ -200,7 +239,7 @@
 
           <div class="setting-row">
             <div class="setting-label-col">
-              <label for="prefRetention">FSRS-6 Target Retention</label>
+              <label for="prefRetention">Review Intensity (Target Retention)</label>
               <span class="setting-desc">Higher retention schedules reviews closer together.</span>
             </div>
             <select id="prefRetention" class="setting-select">
@@ -213,17 +252,17 @@
 
           <label class="setting-toggle">
             <input type="checkbox" id="prefQuizAutoTts">
-            <span>Auto-play sentence audio after Cloze answer</span>
+            <span>Auto-play sentence audio after Context Quiz answer</span>
           </label>
 
           <label class="setting-toggle">
             <input type="checkbox" id="prefCropBackLegacy">
-            <span>Crop bottom banner on legacy widescreen backs (recommended)</span>
+            <span>Crop word banner on older illustrations (recommended)</span>
           </label>
 
           <label class="setting-toggle">
             <input type="checkbox" id="prefLegacyClozeCrop">
-            <span>Show legacy widescreen hints in Cloze (cropped, may contain AI text)</span>
+            <span>Show older cropped illustrations in Context Quiz (may contain stray text)</span>
           </label>
         </div>
 
@@ -239,22 +278,6 @@
             <button type="button" class="btn btn-danger-outline" id="resetProgressBtn">Reset Progress</button>
           </div>
           <p class="backup-feedback" id="backupFeedback" role="status" aria-live="polite"></p>
-        </div>
-
-        <div class="setting-group">
-          <h3 class="setting-heading">Keyboard Shortcuts</h3>
-          <dl class="shortcut-grid">
-            <dt><kbd>Space</kbd></dt><dd>Flip card / Next</dd>
-            <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / Next card</dd>
-            <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Grade card / Pick Cloze option</dd>
-            <dt><kbd>H</kbd></dt><dd>Toggle hint (caps grade at Hard)</dd>
-            <dt><kbd>V</kbd></dt><dd>Reveal/hide Tiếng Việt on back</dd>
-            <dt><kbd>Shift</kbd>+<kbd>V</kbd></dt><dd>Cloze VI escape hatch (caps Hard)</dd>
-            <dt><kbd>S</kbd> / <kbd>Shift</kbd>+<kbd>S</kbd></dt><dd>Word TTS (1.0× / slow)</dd>
-            <dt><kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>A</kbd></dt><dd>Sentence TTS (1.0× / slow)</dd>
-            <dt><kbd>/</kbd></dt><dd>Focus search</dd>
-            <dt><kbd>Esc</kbd></dt><dd>Close modal / Clear search / Hide hint</dd>
-          </dl>
         </div>
       </div>
     </div>

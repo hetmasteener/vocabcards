@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Build vocabcards v2.0 static JS bundles from curated lexicon shards or JSON.
+"""Build vocabcards v2.1 static JS bundles from curated lexicon shards or JSON.
 
 Sources (default build):
-  - words.txt                       Canonical ordered list of 1,263 NFC headwords
-  - data/shards/shard_1..8.json     Optional 8 lexical shards -> data/lexicon.json
-  - data/shards/clean_imgs_1..4.json Optional 4 visual manifests -> data/clean_images.json
-  - data/lexicon.json               Single source of truth (ordered JSON array)
-  - data/clean_images.json          Verified text-free 16:9 800x450 WebP manifest
-  - images/<word>.webp              Inspected live via Pillow for imgKind
+  - words.txt                         Canonical ordered list of 1,263 NFC headwords
+  - data/shards/shard_1..8.json       Optional 8 lexical shards -> data/lexicon.json
+  - data/shards/clean_imgs_*.json     Optional clean image shards -> merged into data/clean_images.json
+  - data/shards/vn_imgs_*.json        Optional Vietnamese-theme image shards -> merged into data/clean_images.json
+  - data/lexicon.json                 Single source of truth (ordered JSON array)
+  - data/clean_images.json            Verified text-free 16:9 800x450 WebP manifest
+  - images/<word>.webp                Inspected live via Pillow for imgKind
+  - images/themes/<theme>/<word>.webp Optional theme-specific overrides -> meta.themeImgs
 
 Outputs (written atomically via temp file + os.replace, UTF-8 no BOM, LF):
-  - data/lexicon.json               Only rewritten when merging shard_1..8.json
-  - data/clean_images.json          Only rewritten when merging clean_imgs_1..4.json
-  - definitions.js                  const WORDS = ...;\nconst DEFINITIONS = ...;\n
-  - sentences.js                    const SENTENCES = ...;\n
-  - enrichments.js                  const ENRICHMENTS = ...;\n (compact JSON)
+  - data/lexicon.json                 Only rewritten when merging shard_1..8.json
+  - data/clean_images.json            Only rewritten when merging clean_imgs_*.json / vn_imgs_*.json
+  - definitions.js                    const WORDS = ...;\nconst DEFINITIONS = ...;\n
+  - sentences.js                      const SENTENCES = ...;\n
+  - enrichments.js                    const ENRICHMENTS = ...;\n (compact JSON)
 
 Flags:
   --check           Verify emitted JS files match data/ + images/ byte-for-byte
@@ -26,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -43,13 +46,13 @@ SHARDS_DIR = DATA_DIR / "shards"
 LEXICON_FILE = DATA_DIR / "lexicon.json"
 CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
 IMAGES_DIR = ROOT / "images"
+THEMES_IMAGES_DIR = IMAGES_DIR / "themes"
 
 DEFINITIONS_JS = ROOT / "definitions.js"
 SENTENCES_JS = ROOT / "sentences.js"
 ENRICHMENTS_JS = ROOT / "enrichments.js"
 
 LEX_SHARD_COUNT = 8
-IMG_SHARD_COUNT = 4
 CLEAN_SIZE = (800, 450)
 
 CORE_KEYS = (
@@ -66,7 +69,7 @@ CORE_KEYS = (
     "s_viet",
 )
 OPTIONAL_LEX_KEYS = ("ttsText", "matchForms")
-BUILD_DERIVED_KEYS = ("cleanImg", "imgKind", "sceneCaption")
+BUILD_DERIVED_KEYS = ("cleanImg", "imgKind", "sceneCaption", "themeImgs")
 
 
 def load_words() -> list[str]:
@@ -214,26 +217,90 @@ def merge_lex_shards(words: list[str]) -> tuple[list[dict[str, Any]], bool]:
     return validated, True
 
 
-def merge_clean_img_shards(words: list[str]) -> tuple[dict[str, str], bool]:
-    shard_paths = [SHARDS_DIR / f"clean_imgs_{i}.json" for i in range(1, IMG_SHARD_COUNT + 1)]
-    existing = [p for p in shard_paths if p.exists()]
-    if not existing:
-        return {}, False
-    if len(existing) != IMG_SHARD_COUNT:
-        missing = [p.name for p in shard_paths if not p.exists()]
-        raise FileNotFoundError(f"Incomplete clean image shards in {SHARDS_DIR}; missing: {missing}")
+def _natural_sort_key(path: Path) -> list[int | str]:
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", path.name)]
+
+
+def merge_clean_img_shards(
+    words: list[str],
+    existing_clean: dict[str, str],
+) -> tuple[dict[str, str], list[Path], int, int]:
+    """Merge any clean_imgs_*.json and/or vn_imgs_*.json shards into existing_clean."""
+    if not SHARDS_DIR.exists():
+        return existing_clean, [], 0, 0
+
+    clean_shards = sorted(SHARDS_DIR.glob("clean_imgs_*.json"), key=_natural_sort_key)
+    vn_shards = sorted(SHARDS_DIR.glob("vn_imgs_*.json"), key=_natural_sort_key)
+    all_shards = clean_shards + vn_shards
+    if not all_shards:
+        return existing_clean, [], 0, 0
 
     word_set = set(words)
-    merged: dict[str, str] = {}
-    for p in shard_paths:
-        part = normalize_clean_images_manifest(load_json_strict(p), word_set, str(p))
-        for k, v in part.items():
-            if k in merged:
-                raise ValueError(f"Duplicate key {k!r} across clean_imgs shards")
-            merged[k] = v
+    merged: dict[str, str] = dict(existing_clean)
+    added_keys: set[str] = set()
+    updated_keys: set[str] = set()
+
+    for group_name, group_paths in (("clean_imgs", clean_shards), ("vn_imgs", vn_shards)):
+        seen_in_group: set[str] = set()
+        for p in group_paths:
+            part = normalize_clean_images_manifest(load_json_strict(p), word_set, str(p))
+            for k, v in part.items():
+                if k in seen_in_group:
+                    raise ValueError(f"Duplicate key {k!r} across {group_name} shards")
+                seen_in_group.add(k)
+                if k in existing_clean or k in merged:
+                    if k not in added_keys:
+                        updated_keys.add(k)
+                else:
+                    added_keys.add(k)
+                merged[k] = v
+
     # Preserve canonical words.txt order for deterministic JSON output.
     ordered = {w: merged[w] for w in words if w in merged}
-    return ordered, True
+    return ordered, all_shards, len(added_keys), len(updated_keys)
+
+
+def discover_theme_images(word_set: set[str]) -> dict[str, dict[str, bool]]:
+    """Scan images/themes/<theme>/<word>.webp and return {word: {theme: True}} when overrides exist."""
+    if not THEMES_IMAGES_DIR.is_dir():
+        return {}
+    by_word: dict[str, dict[str, bool]] = {}
+    for theme_dir in sorted(THEMES_IMAGES_DIR.iterdir(), key=lambda p: p.name):
+        if not theme_dir.is_dir() or theme_dir.name.startswith("."):
+            continue
+        theme_id = theme_dir.name
+        for img_path in sorted(theme_dir.glob("*.webp"), key=lambda p: p.name):
+            w = img_path.stem
+            if w not in word_set:
+                print(
+                    f"WARNING: theme override {img_path.relative_to(ROOT)} does not match any headword in words.txt; skipping",
+                    file=sys.stderr,
+                )
+                continue
+            if img_path.stat().st_size == 0:
+                print(
+                    f"WARNING: theme override {img_path.relative_to(ROOT)} is 0 bytes; skipping",
+                    file=sys.stderr,
+                )
+                continue
+            try:
+                with Image.open(img_path) as img:
+                    fmt = img.format
+                    iw, ih = img.size
+            except (UnidentifiedImageError, OSError) as exc:
+                print(
+                    f"WARNING: theme override {img_path.relative_to(ROOT)} unreadable via Pillow: {exc}",
+                    file=sys.stderr,
+                )
+                continue
+            if fmt != "WEBP" or iw <= 0 or ih <= 0:
+                print(
+                    f"WARNING: theme override {img_path.relative_to(ROOT)} is {fmt} {iw}x{ih}; expected valid WEBP",
+                    file=sys.stderr,
+                )
+                continue
+            by_word.setdefault(w, {})[theme_id] = True
+    return by_word
 
 
 def inspect_image(word: str, clean_manifest: dict[str, str]) -> tuple[bool, str, str]:
@@ -280,11 +347,13 @@ def render_outputs(
     words: list[str],
     lexicon: list[dict[str, Any]],
     clean_manifest: dict[str, str],
+    theme_images: dict[str, dict[str, bool]] | None = None,
 ) -> tuple[str, str, str, dict[str, int]]:
     definitions: dict[str, str] = {}
     sentences: dict[str, list[str]] = {}
     enrichments: dict[str, dict[str, Any]] = {}
     kind_counts: dict[str, int] = {"clean": 0, "wide": 0, "square": 0, "portrait": 0, "missing": 0}
+    theme_lookup = theme_images or {}
 
     for entry in lexicon:
         w = entry["word"]
@@ -307,6 +376,8 @@ def render_outputs(
         }
         if clean_img and scene_caption:
             meta["sceneCaption"] = scene_caption
+        if w in theme_lookup and theme_lookup[w]:
+            meta["themeImgs"] = {t: True for t in sorted(theme_lookup[w])}
         if entry.get("ttsText"):
             meta["ttsText"] = entry["ttsText"]
         if entry.get("matchForms"):
@@ -350,7 +421,7 @@ def check_outputs(expected: dict[Path, str]) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build vocabcards v2.0 JS bundles.")
+    parser = argparse.ArgumentParser(description="Build vocabcards v2.1 JS bundles.")
     parser.add_argument(
         "--check",
         action="store_true",
@@ -368,6 +439,7 @@ def main() -> int:
 
     words = load_words()
     word_set = set(words)
+    theme_images = discover_theme_images(word_set)
 
     if args.check:
         if not LEXICON_FILE.exists():
@@ -379,8 +451,10 @@ def main() -> int:
             if CLEAN_IMAGES_FILE.exists()
             else {}
         )
-        defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest)
+        defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest, theme_images)
         print(f"imgKind counts: {kind_counts}")
+        if theme_images:
+            print(f"themeImgs overrides: {len(theme_images)} word(s)")
         return check_outputs({
             DEFINITIONS_JS: defs_js,
             SENTENCES_JS: sents_js,
@@ -404,25 +478,28 @@ def main() -> int:
         lexicon = validate_lexicon_order(load_json_strict(LEXICON_FILE), words, str(LEXICON_FILE.relative_to(ROOT)))
         print(f"Loaded existing {LEXICON_FILE.relative_to(ROOT)} ({len(lexicon)} entries)")
 
-    merged_clean, used_img_shards = merge_clean_img_shards(words)
-    if used_img_shards:
-        clean_manifest = merged_clean
-        clean_text = json.dumps(clean_manifest, indent=2, ensure_ascii=False) + "\n"
-        atomic_write_text(CLEAN_IMAGES_FILE, clean_text)
-        print(
-            f"Merged clean_imgs_1..{IMG_SHARD_COUNT}.json -> {CLEAN_IMAGES_FILE.relative_to(ROOT)} "
-            f"({len(clean_manifest)} entries)"
-        )
-    elif CLEAN_IMAGES_FILE.exists():
-        clean_manifest = normalize_clean_images_manifest(
+    existing_clean: dict[str, str] = (
+        normalize_clean_images_manifest(
             load_json_strict(CLEAN_IMAGES_FILE), word_set, str(CLEAN_IMAGES_FILE.relative_to(ROOT))
         )
+        if CLEAN_IMAGES_FILE.exists()
+        else {}
+    )
+    clean_manifest, merged_img_shards, added_count, updated_count = merge_clean_img_shards(words, existing_clean)
+    if merged_img_shards:
+        clean_text = json.dumps(clean_manifest, indent=2, ensure_ascii=False) + "\n"
+        atomic_write_text(CLEAN_IMAGES_FILE, clean_text)
+        shard_names = ", ".join(p.name for p in merged_img_shards)
+        print(
+            f"Merged [{shard_names}] into {CLEAN_IMAGES_FILE.relative_to(ROOT)} "
+            f"(+{added_count} new, ~{updated_count} updated, total {len(clean_manifest)} entries)"
+        )
+    elif CLEAN_IMAGES_FILE.exists():
         print(f"Loaded existing {CLEAN_IMAGES_FILE.relative_to(ROOT)} ({len(clean_manifest)} entries)")
     else:
-        clean_manifest = {}
-        print("No clean_imgs shards or data/clean_images.json found; defaulting cleanImg=false")
+        print("No clean_imgs/vn_imgs shards or data/clean_images.json found; defaulting cleanImg=false")
 
-    defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest)
+    defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest, theme_images)
     outputs = {
         DEFINITIONS_JS: defs_js,
         SENTENCES_JS: sents_js,
@@ -433,6 +510,8 @@ def main() -> int:
         print(f"Wrote {path.relative_to(ROOT)} ({len(content.encode('utf-8')):,} B)")
 
     print(f"imgKind counts: {kind_counts}")
+    if theme_images:
+        print(f"themeImgs overrides: {len(theme_images)} word(s)")
 
     # Verify byte-for-byte before allowing shard cleanup.
     if check_outputs(outputs) != 0:

@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "defaultTheme": "vi",
+  "fallbackImageDir": "images",
+  "description": "Multi-language cultural theme registry for vocabcards. Defines active and planned cultural packs, L1 meaning bridge labels, themed image directory paths (with automatic fallback to images/), editorial art direction presets, and anti-cliché guardrails used by generate_images.py, scripts/build_dataset.py, and the web client.",
+  "themes": {
+    "vi": {
+      "id": "vi",
+      "name": "Vietnamese",
+      "nativeName": "Tiếng Việt",
+      "status": "active",
+      "bridgeLabel": "Hán-Việt",
+      "sentenceLabel": "Everyday Vietnam Example",
+      "imageDir": "images/themes/vi",
+      "fallbackImageDir": "images",
+      "lexiconFields": {
+        "gloss": "vi",
+        "tip": "vi_tip",
+        "contextSentence": "s_viet"
+      },
+      "artDirection": {
+        "style": "Warm modern editorial gouache illustration with crisp storybook inkwork, set in authentic contemporary or heritage Vietnam.",
+        "promptPrefix": "Warm modern editorial gouache illustration set in authentic contemporary or heritage Vietnam (Hanoi shophouses and architecture studios, Saigon bookshop cafés and tech offices, Hoi An stone courtyards, Hue timber pavilions, Bat Trang ceramic workshops, or Mekong riverfronts), showing a concrete human or physical cause-and-effect micro-story",
+        "settings": [
+          "Hanoi shophouse studies and architecture studios",
+          "Ho Chi Minh City bookshop cafés and engineering offices",
+          "Hoi An mossy stone courtyards and timber galleries",
+          "Hue heritage timber pavilions and courtyard gardens",
+          "Bat Trang ceramic workshops and artisan studios",
+          "Mekong Delta riverfronts, bridges, and coastal hubs"
+        ],
+        "palette": {
+          "positive": "warm inviting daylight, lacquer terracotta, sage-jade, sunlit sandstone, and parchment tones",
+          "negative": "dramatic overcast slate, warm amber lantern highlights, weathered timber, subtle tension (PG, non-violent)",
+          "neutral": "balanced editorial daylight, warm parchment, ochre, celadon ceramic, and slate-blue palette"
+        },
+        "antiClicheRules": [
+          "Zero tourist or street-food clichés: no phở bowls, bánh mì carts, iced coffee or egg coffee street stools",
+          "No nón lá (conical hats), áo dài pageantry, xích lô / rickshaws, or chaotic motorbike swarms",
+          "No fake shop signs, neon lettering, wall calligraphy, or readable Vietnamese/English text"
+        ],
+        "avoidPrompt": "Avoid tourist clichés (no conical hats, rickshaws, street-food bowls, motorbike swarms, or fake calligraphy)."
+      }
+    },
+    "hi": {
+      "id": "hi",
+      "name": "Hindi",
+      "nativeName": "हिन्दी",
+      "status": "planned",
+      "bridgeLabel": "Tatsama / Sanskrit-origin",
+      "sentenceLabel": "Everyday India Example",
+      "imageDir": "images/themes/hi",
+      "fallbackImageDir": "images",
+      "lexiconFields": {
+        "gloss": "hi",
+        "tip": "hi_tip",
+        "contextSentence": "s_hi"
+      },
+      "artDirection": {
+        "style": "Warm modern editorial gouache illustration with crisp storybook inkwork, set in dignified contemporary or heritage India.",
+        "promptPrefix": "Warm modern editorial gouache illustration set in dignified contemporary or heritage India (Bengaluru engineering and design studios, Delhi or Mumbai editorial workshops, Jaipur and Kutch craft ateliers, monsoon brick-and-stone verandas, or quiet university courtyards), showing a concrete human or physical cause-and-effect micro-story",
+        "settings": [
+          "Bengaluru tech labs and contemporary design lofts",
+          "Delhi and Mumbai editorial, architecture, and publishing studios",
+          "Jaipur, Kutch, and Varanasi textile and craft workshops",
+          "Monsoon stone verandas, stepwells, and brick courtyard architecture",
+          "University libraries, science institutes, and coastal rail hubs"
+        ],
+        "palette": {
+          "positive": "warm sunlit sandstone, terracotta ochre, deep indigo, sage-leaf, and warm cream parchment",
+          "negative": "moody monsoon slate, muted brass lamp highlights, wet basalt, restrained tension (PG, non-violent)",
+          "neutral": "balanced editorial daylight, warm lime-plaster parchment, ochre, slate-blue, and teak tones"
+        },
+        "antiClicheRules": [
+          "Zero Bollywood melodrama or tourist-postcard tropes",
+          "No snake charmers, painted elephants, stereotypical bazaar chaos, or Taj Mahal clichés",
+          "No fake Devanagari signs, painted shopboards, or readable text anywhere"
+        ],
+        "avoidPrompt": "Avoid Bollywood melodrama and tourist clichés (no snake charmers, painted elephants, chaotic bazaar stereotypes, or postcard monuments)."
+      }
+    },
+    "zh": {
+      "id": "zh",
+      "name": "Chinese",
+      "nativeName": "中文",
+      "status": "planned",
+      "bridgeLabel": "Chengyu / Formal Compound",
+      "sentenceLabel": "Everyday China Example",
+      "imageDir": "images/themes/zh",
+      "fallbackImageDir": "images",
+      "lexiconFields": {
+        "gloss": "zh",
+        "tip": "zh_tip",
+        "contextSentence": "s_zh"
+      },
+      "artDirection": {
+        "style": "Warm modern editorial gouache illustration with crisp storybook inkwork, set in dignified contemporary or heritage China.",
+        "promptPrefix": "Warm modern editorial gouache illustration set in dignified contemporary or heritage China (Suzhou whitewashed courtyards, Shanghai or Shenzhen design and hardware studios, Jingdezhen ceramic kilns, misty mountain observatories, or quiet timber bookshops), showing a concrete human or physical cause-and-effect micro-story",
+        "settings": [
+          "Suzhou whitewashed garden courtyards and timber studies",
+          "Shanghai and Shenzhen architectural, software, and industrial studios",
+          "Jingdezhen ceramic kilns and craft ateliers",
+          "Misty mountain bridges, botanical pavilions, and river observatories",
+          "Contemporary university laboratories and independent bookshops"
+        ],
+        "palette": {
+          "positive": "soft morning mist, celadon jade, warm cedar timber, mineral ochre, and crisp rice-paper parchment",
+          "negative": "overcast ink-slate, restrained warm lantern amber, wet grey roof tiles, subtle tension (PG, non-violent)",
+          "neutral": "balanced editorial daylight, cool limestone, warm parchment, pine-slate, and terracotta clay accents"
+        },
+        "antiClicheRules": [
+          "Zero cliché dragon, neon Chinatown, or tourist festival lantern tropes",
+          "No martial-arts caricatures, fortune-cookie motifs, or ornate imperial stereotypes",
+          "No fake Hanzi shop signs, scroll calligraphy, red couplets, or readable characters anywhere"
+        ],
+        "avoidPrompt": "Avoid cliché dragon and red-lantern tropes (no neon Chinatowns, festival caricatures, scroll calligraphy, or red banners)."
+      }
+    },
+    "global": {
+      "id": "global",
+      "name": "Global English",
+      "nativeName": "English",
+      "status": "active",
+      "bridgeLabel": null,
+      "sentenceLabel": "Global Example",
+      "imageDir": "images",
+      "fallbackImageDir": "images",
+      "lexiconFields": {
+        "gloss": null,
+        "tip": null,
+        "contextSentence": "s_global"
+      },
+      "artDirection": {
+        "style": "Warm modern editorial gouache illustration with crisp storybook inkwork, grounded in universal international scenes.",
+        "promptPrefix": "Warm modern editorial gouache illustration showing a concrete human or physical cause-and-effect micro-story",
+        "settings": [
+          "Contemporary studios, workshops, and laboratories",
+          "Libraries, reading rooms, and civic meeting halls",
+          "Coastal observatories, bridges, orchards, and mountain trails",
+          "Quiet domestic interiors and craft ateliers"
+        ],
+        "palette": {
+          "positive": "warm inviting daylight, terracotta and sage-jade palette",
+          "negative": "dramatic overcast slate, amber lantern highlights, subtle tension (PG, non-violent)",
+          "neutral": "balanced editorial daylight, warm parchment, ochre, and slate-blue palette"
+        },
+        "antiClicheRules": [
+          "Keep scenes concrete, dignified, and culturally grounded without national stereotypes",
+          "No text, letters, numbers, labels, signs, or watermarks anywhere"
+        ],
+        "avoidPrompt": "Keep staging concrete, uncluttered, and dignified without national stereotypes."
+      }
+    }
+  }
+}

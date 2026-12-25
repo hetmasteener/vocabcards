@@ -29,13 +29,16 @@ WORDS_FILE = ROOT / "words.txt"
 DATA_DIR = ROOT / "data"
 LEXICON_FILE = DATA_DIR / "lexicon.json"
 CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
+THEMES_FILE = DATA_DIR / "themes.json"
 IMAGES_DIR = ROOT / "images"
+THEMES_IMAGES_DIR = IMAGES_DIR / "themes"
 DEFS_JS = ROOT / "definitions.js"
 SENTS_JS = ROOT / "sentences.js"
 ENRICH_JS = ROOT / "enrichments.js"
 INDEX_HTML = ROOT / "index.html"
 STYLES_CSS = ROOT / "styles.css"
 APP_JS = ROOT / "app.js"
+README_MD = ROOT / "README.md"
 MAKE_PPTX = ROOT / "make_pptx.py"
 BUILD_SCRIPT = ROOT / "scripts" / "build_dataset.py"
 EXPORT_SCRIPT = ROOT / "export_csv.py"
@@ -46,9 +49,11 @@ CLEAN_SIZE = (800, 450)
 RAW_BUDGET_BYTES = 1_200_000
 GZ_BUDGET_BYTES = 360_000
 
+REQUIRED_THEMES = ("vi", "hi", "zh", "global")
+VALID_THEME_STATUSES = {"active", "planned", "beta"}
 VALID_POS = {"n.", "v.", "adj.", "adv.", "prep.", "phr.", "interj."}
 VALID_TONE = {"positive", "negative", "neutral"}
-BUILD_DERIVED_KEYS = {"cleanImg", "imgKind", "sceneCaption"}
+BUILD_DERIVED_KEYS = {"cleanImg", "imgKind", "sceneCaption", "themeImgs"}
 EXPECTED_CSV_COLUMNS = [
     "Word",
     "POS",
@@ -120,6 +125,7 @@ LEGACY_PURPLE_HEXES = [
     "#9d93b8",
 ]
 PURPLE_KEYWORD_RE = re.compile(r"\b(?:purple|violet|fuchsia|magenta)\b", re.IGNORECASE)
+CIA_BANNED_RE = re.compile(r"\bCIA\b", re.IGNORECASE)
 CJK_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
 VI_DIACRITIC_RE = re.compile(r"[\u00C0-\u024F\u1E00-\u1EFF]")
 VOWEL_NUCLEUS_RE = re.compile(
@@ -536,6 +542,113 @@ def check_images(words: list[str], enrichments: dict[str, Any] | None, report: R
     if kind_mismatches > 10:
         report.fail("images", f"... and {kind_mismatches - 10} more imgKind/cleanImg mismatches")
 
+    # Optional themed image overrides under images/themes/<theme>/<word>.webp
+    if THEMES_IMAGES_DIR.is_dir():
+        word_set = set(words)
+        discovered_themes: dict[str, dict[str, bool]] = {}
+        for theme_dir in sorted(THEMES_IMAGES_DIR.iterdir(), key=lambda p: p.name):
+            if not theme_dir.is_dir() or theme_dir.name.startswith("."):
+                continue
+            theme_id = theme_dir.name
+            for p in sorted(theme_dir.iterdir(), key=lambda x: x.name):
+                if not p.is_file():
+                    continue
+                if p.suffix.lower() != ".webp":
+                    report.fail("images", f"Theme override {p.relative_to(ROOT)} is not .webp")
+                    continue
+                if not unicodedata.is_normalized("NFC", p.name):
+                    report.fail("images", f"Theme override filename not NFC: {p.relative_to(ROOT)}")
+                if p.stem not in word_set:
+                    report.fail("images", f"Theme override {p.relative_to(ROOT)} has unknown headword {p.stem!r}")
+                    continue
+                if p.stat().st_size == 0:
+                    report.fail("images", f"Theme override {p.relative_to(ROOT)} is 0 bytes")
+                    continue
+                try:
+                    with Image.open(p) as img:
+                        img.verify()
+                    with Image.open(p) as img:
+                        fmt = img.format
+                        iw, ih = img.size
+                except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+                    report.fail("images", f"Theme override {p.relative_to(ROOT)} unreadable via Pillow: {exc}")
+                    continue
+                if fmt != "WEBP" or (iw, ih) != CLEAN_SIZE:
+                    report.fail(
+                        "images",
+                        f"Theme override {p.relative_to(ROOT)} is {fmt} {iw}x{ih}, expected WEBP {CLEAN_SIZE[0]}x{CLEAN_SIZE[1]}",
+                    )
+                    continue
+                discovered_themes.setdefault(p.stem, {})[theme_id] = True
+
+        if enrichments:
+            for w in words:
+                expected_t = discovered_themes.get(w)
+                actual_t = enrichments.get(w, {}).get("themeImgs")
+                if expected_t and actual_t != {k: True for k in sorted(expected_t)}:
+                    report.fail(
+                        "images",
+                        f"enrichments[{w!r}].themeImgs={actual_t!r}, expected {expected_t!r}",
+                    )
+                elif not expected_t and actual_t:
+                    report.fail(
+                        "images",
+                        f"enrichments[{w!r}].themeImgs={actual_t!r} present without matching files in images/themes/",
+                    )
+
+
+def check_themes(report: Report) -> None:
+    if not THEMES_FILE.exists():
+        report.fail("themes", "Missing data/themes.json")
+        return
+    raw_bytes = THEMES_FILE.read_bytes()
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        report.fail("themes", "data/themes.json has UTF-8 BOM (must be no BOM)")
+    if b"\r\n" in raw_bytes:
+        report.fail("themes", "data/themes.json has CRLF line endings (must be LF)")
+    try:
+        raw = json.loads(raw_bytes.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        report.fail("themes", f"data/themes.json invalid JSON: {exc}")
+        return
+    if not isinstance(raw, dict):
+        report.fail("themes", f"data/themes.json must be a JSON object, got {type(raw).__name__}")
+        return
+
+    themes_map = raw.get("themes") if isinstance(raw.get("themes"), dict) else raw
+    if not isinstance(themes_map, dict):
+        report.fail("themes", "data/themes.json missing 'themes' object")
+        return
+
+    for tid in REQUIRED_THEMES:
+        cfg = themes_map.get(tid)
+        if not isinstance(cfg, dict):
+            report.fail("themes", f"data/themes.json missing required theme object {tid!r}")
+            continue
+        if not isinstance(cfg.get("name"), str) or not cfg["name"].strip():
+            report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'name'")
+        status = cfg.get("status")
+        if status not in VALID_THEME_STATUSES:
+            report.fail("themes", f"data/themes.json theme {tid!r} has invalid status {status!r}")
+        elif tid in ("vi", "global") and status != "active":
+            report.fail("themes", f"data/themes.json theme {tid!r} must have status 'active' (got {status!r})")
+        if not isinstance(cfg.get("imageDir"), str) or not cfg["imageDir"].strip():
+            report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'imageDir'")
+        if tid in ("vi", "hi", "zh"):
+            if not isinstance(cfg.get("nativeName"), str) or not cfg["nativeName"].strip():
+                report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'nativeName'")
+            if not isinstance(cfg.get("bridgeLabel"), str) or not cfg["bridgeLabel"].strip():
+                report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty 'bridgeLabel'")
+        art = cfg.get("artDirection")
+        if not isinstance(art, dict):
+            report.fail("themes", f"data/themes.json theme {tid!r} missing 'artDirection' object")
+        else:
+            if not isinstance(art.get("promptPrefix"), str) or not art["promptPrefix"].strip():
+                report.fail("themes", f"data/themes.json theme {tid!r} missing artDirection.promptPrefix")
+            rules = art.get("antiClicheRules")
+            if not isinstance(rules, list) or not rules:
+                report.fail("themes", f"data/themes.json theme {tid!r} missing non-empty artDirection.antiClicheRules")
+
 
 def check_node_blanker(words: list[str], lexicon: list[dict[str, Any]], report: Report) -> None:
     if not shutil.which("node"):
@@ -680,6 +793,16 @@ def check_static_safety(report: Report) -> None:
         pm = PURPLE_KEYWORD_RE.search(py_clean)
         if pm:
             report.fail("palette", f"make_pptx.py contains banned color keyword {pm.group(0)!r}")
+
+    for target_path in (INDEX_HTML, APP_JS, STYLES_CSS, README_MD):
+        if target_path.exists():
+            raw_text = target_path.read_text(encoding="utf-8")
+            for m in CIA_BANNED_RE.finditer(raw_text):
+                line_no = raw_text.count("\n", 0, m.start()) + 1
+                report.fail(
+                    "copy-policy",
+                    f"{target_path.name}:{line_no} contains banned '\\bCIA\\b' reference ({m.group(0)!r})",
+                )
 
 
 def check_full_pipeline(report: Report) -> None:
@@ -991,14 +1114,15 @@ def main() -> int:
             if unicode_find_all(s1, [wc_term]):
                 report.warn("cliche", f"{word} s_viet: review potential trope {wc_term!r}")
 
-    # 5. Images & imgKind parity
+    # 5. Images, imgKind parity, and cultural theme registry
     check_images(words, js_enrich if isinstance(js_enrich, dict) else None, report)
+    check_themes(report)
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:
         check_node_blanker(words, lexicon, report)
 
-    # 7. Static XSS / storage / timezone / zero-purple safety
+    # 7. Static XSS / storage / timezone / zero-purple / copy-policy safety
     check_static_safety(report)
 
     # 8. Optional --full checks

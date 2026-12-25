@@ -15,10 +15,12 @@ Requirements when invoking the API (not needed for --dry-run):
 Design rules:
   - NO text stamping / overlay_word() — burned-in word labels leak answers and
     violate Mayer's Redundancy Principle.
-  - Concrete Dual-Coding situational micro-story prompt ending with strict
-    text-free rule.
-  - Outputs 16:9 800x450 WebP (EXIF-stripped, atomic write) directly to
-    images/<word>.webp.
+  - Concrete Dual-Coding situational micro-story prompt tailored via
+    data/themes.json (--theme vi|hi|zh|global) and ending with strict
+    text-free rules.
+  - Outputs 16:9 800x450 WebP (EXIF-stripped, atomic write) to images/<word>.webp
+    (or images/themes/<theme>/<word>.webp when --themed-dir is passed, or a
+    custom --out-dir).
   - Resumable: skips existing valid WebP files unless --force is passed.
 """
 from __future__ import annotations
@@ -45,17 +47,168 @@ from export_csv import load_js_var
 ROOT = Path(__file__).resolve().parent
 WORDS_FILE = ROOT / "words.txt"
 LEXICON_FILE = ROOT / "data" / "lexicon.json"
+THEMES_FILE = ROOT / "data" / "themes.json"
 DEFS_FILE = ROOT / "definitions.js"
 IMAGES_DIR = ROOT / "images"
 
 TARGET_SIZE = (800, 450)
 DEFAULT_MODEL = "gemini-2.5-flash-image"
+DEFAULT_THEME = "vi"
 TEXT_FREE_RULE = (
     "Pure visual illustration only: absolutely NO text, NO letters, NO words, "
-    "NO numbers, NO signs, and NO watermarks anywhere in the image."
+    "NO numbers, NO shop signs, NO calligraphy, and NO watermarks anywhere in the image."
 )
 
+BUILTIN_THEMES: dict[str, dict[str, Any]] = {
+    "vi": {
+        "id": "vi",
+        "name": "Vietnamese",
+        "nativeName": "Tiếng Việt",
+        "status": "active",
+        "imageDir": "images/themes/vi",
+        "fallbackImageDir": "images",
+        "lexiconFields": {"contextSentence": "s_viet"},
+        "artDirection": {
+            "promptPrefix": (
+                "Warm modern editorial gouache illustration set in authentic contemporary or heritage Vietnam "
+                "(Hanoi shophouses and architecture studios, Saigon bookshop cafés and tech offices, "
+                "Hoi An stone courtyards, Hue timber pavilions, Bat Trang ceramic workshops, or Mekong riverfronts), "
+                "showing a concrete human or physical cause-and-effect micro-story"
+            ),
+            "palette": {
+                "positive": "warm inviting daylight, lacquer terracotta, sage-jade, sunlit sandstone, and parchment tones",
+                "negative": "dramatic overcast slate, warm amber lantern highlights, weathered timber, subtle tension (PG, non-violent)",
+                "neutral": "balanced editorial daylight, warm parchment, ochre, celadon ceramic, and slate-blue palette",
+            },
+            "avoidPrompt": (
+                "Avoid tourist clichés (no conical hats, rickshaws, street-food bowls, motorbike swarms, or fake calligraphy)."
+            ),
+        },
+    },
+    "hi": {
+        "id": "hi",
+        "name": "Hindi",
+        "nativeName": "हिन्दी",
+        "status": "planned",
+        "imageDir": "images/themes/hi",
+        "fallbackImageDir": "images",
+        "lexiconFields": {"contextSentence": "s_hi"},
+        "artDirection": {
+            "promptPrefix": (
+                "Warm modern editorial gouache illustration set in dignified contemporary or heritage India "
+                "(Bengaluru engineering and design studios, Delhi or Mumbai editorial workshops, Jaipur and Kutch craft ateliers, "
+                "monsoon brick-and-stone verandas, or quiet university courtyards), "
+                "showing a concrete human or physical cause-and-effect micro-story"
+            ),
+            "palette": {
+                "positive": "warm sunlit sandstone, terracotta ochre, deep indigo, sage-leaf, and warm cream parchment",
+                "negative": "moody monsoon slate, muted brass lamp highlights, wet basalt, restrained tension (PG, non-violent)",
+                "neutral": "balanced editorial daylight, warm lime-plaster parchment, ochre, slate-blue, and teak tones",
+            },
+            "avoidPrompt": (
+                "Avoid Bollywood melodrama and tourist clichés (no snake charmers, painted elephants, chaotic bazaar stereotypes, or postcard monuments)."
+            ),
+        },
+    },
+    "zh": {
+        "id": "zh",
+        "name": "Chinese",
+        "nativeName": "中文",
+        "status": "planned",
+        "imageDir": "images/themes/zh",
+        "fallbackImageDir": "images",
+        "lexiconFields": {"contextSentence": "s_zh"},
+        "artDirection": {
+            "promptPrefix": (
+                "Warm modern editorial gouache illustration set in dignified contemporary or heritage China "
+                "(Suzhou whitewashed courtyards, Shanghai or Shenzhen design and hardware studios, Jingdezhen ceramic kilns, "
+                "misty mountain observatories, or quiet timber bookshops), "
+                "showing a concrete human or physical cause-and-effect micro-story"
+            ),
+            "palette": {
+                "positive": "soft morning mist, celadon jade, warm cedar timber, mineral ochre, and crisp rice-paper parchment",
+                "negative": "overcast ink-slate, restrained warm lantern amber, wet grey roof tiles, subtle tension (PG, non-violent)",
+                "neutral": "balanced editorial daylight, cool limestone, warm parchment, pine-slate, and terracotta clay accents",
+            },
+            "avoidPrompt": (
+                "Avoid cliché dragon and red-lantern tropes (no neon Chinatowns, festival caricatures, scroll calligraphy, or red banners)."
+            ),
+        },
+    },
+    "global": {
+        "id": "global",
+        "name": "Global English",
+        "nativeName": "English",
+        "status": "active",
+        "imageDir": "images",
+        "fallbackImageDir": "images",
+        "lexiconFields": {"contextSentence": "s_global"},
+        "artDirection": {
+            "promptPrefix": (
+                "Warm modern editorial gouache illustration showing a concrete human or physical "
+                "cause-and-effect micro-story"
+            ),
+            "palette": {
+                "positive": "warm inviting daylight, terracotta and sage-jade palette",
+                "negative": "dramatic overcast slate, amber lantern highlights, subtle tension (PG, non-violent)",
+                "neutral": "balanced editorial daylight, warm parchment, ochre, and slate-blue palette",
+            },
+            "avoidPrompt": "Keep staging concrete, uncluttered, and dignified without national stereotypes.",
+        },
+    },
+}
+
 _print_lock = threading.Lock()
+
+
+def load_themes() -> dict[str, dict[str, Any]]:
+    """Load cultural theme presets from data/themes.json merged over built-in fallbacks."""
+    merged: dict[str, dict[str, Any]] = {
+        k: json.loads(json.dumps(v)) for k, v in BUILTIN_THEMES.items()
+    }
+    if not THEMES_FILE.exists():
+        return merged
+    try:
+        raw = json.loads(THEMES_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"Warning: could not parse {THEMES_FILE.name} ({exc}); using built-in theme presets.", file=sys.stderr)
+        return merged
+
+    themes_obj = raw.get("themes") if isinstance(raw, dict) and isinstance(raw.get("themes"), dict) else raw
+    if not isinstance(themes_obj, dict):
+        return merged
+
+    for tid, cfg in themes_obj.items():
+        if not isinstance(tid, str) or not isinstance(cfg, dict):
+            continue
+        base = merged.get(tid, {})
+        combined = {**base, **cfg}
+        if isinstance(base.get("artDirection"), dict) and isinstance(cfg.get("artDirection"), dict):
+            art = {**base["artDirection"], **cfg["artDirection"]}
+            if isinstance(base["artDirection"].get("palette"), dict) and isinstance(cfg["artDirection"].get("palette"), dict):
+                art["palette"] = {**base["artDirection"]["palette"], **cfg["artDirection"]["palette"]}
+            combined["artDirection"] = art
+        if isinstance(base.get("lexiconFields"), dict) and isinstance(cfg.get("lexiconFields"), dict):
+            combined["lexiconFields"] = {**base["lexiconFields"], **cfg["lexiconFields"]}
+        merged[tid] = combined
+    return merged
+
+
+def resolve_out_dir(
+    theme_id: str,
+    theme_cfg: dict[str, Any],
+    out_dir_arg: str | None,
+    themed_dir: bool,
+) -> Path:
+    """Resolve output directory based on --out-dir, --themed-dir, and theme config."""
+    if out_dir_arg:
+        p = Path(out_dir_arg)
+        return p if p.is_absolute() else (ROOT / p)
+    if themed_dir and theme_id != "global":
+        rel = theme_cfg.get("imageDir") or f"images/themes/{theme_id}"
+        p = Path(rel)
+        return p if p.is_absolute() else (ROOT / p)
+    return IMAGES_DIR
 
 
 def get_model_and_endpoint() -> tuple[str, str]:
@@ -83,28 +236,43 @@ def load_entries() -> dict[str, dict[str, Any]]:
     return {}
 
 
-def make_prompt(word: str, entry: dict[str, Any]) -> str:
-    defn = (entry.get("def") or "").strip()
+def make_prompt(
+    word: str,
+    entry: dict[str, Any],
+    theme_id: str = DEFAULT_THEME,
+    theme_cfg: dict[str, Any] | None = None,
+) -> str:
+    cfg = theme_cfg or BUILTIN_THEMES.get(theme_id, BUILTIN_THEMES["global"])
+    art = cfg.get("artDirection") if isinstance(cfg.get("artDirection"), dict) else {}
+    lex_fields = cfg.get("lexiconFields") if isinstance(cfg.get("lexiconFields"), dict) else {}
+
+    defn = (entry.get("def") or "").strip().rstrip(".")
     pos = (entry.get("pos") or "").strip()
     tone = (entry.get("tone") or "neutral").strip()
-    s_global = (entry.get("s_global") or "").strip()
+
+    ctx_key = lex_fields.get("contextSentence") or ("s_viet" if theme_id == "vi" else "s_global")
+    scene_src = (entry.get(ctx_key) or entry.get("s_global") or "").strip()
 
     pos_tag = f" ({pos})" if pos else ""
     meaning_clause = f"{pos_tag} meaning: {defn}" if defn else pos_tag
-    scene_hint = f" Grounded in this concrete situation: {s_global}" if s_global else ""
-    mood_map = {
-        "positive": "warm inviting daylight, terracotta and sage-jade palette",
-        "negative": "dramatic overcast slate, amber lantern highlights, subtle tension (PG, non-violent)",
-        "neutral": "balanced editorial daylight, warm parchment, ochre, and slate-blue palette",
-    }
-    mood = mood_map.get(tone, mood_map["neutral"])
+    scene_hint = f" Grounded in this concrete situation: {scene_src}" if scene_src else ""
+
+    default_palette = BUILTIN_THEMES["global"]["artDirection"]["palette"]
+    palette = art.get("palette") if isinstance(art.get("palette"), dict) else default_palette
+    mood = palette.get(tone) or palette.get("neutral") or default_palette["neutral"]
+
+    prefix = (
+        art.get("promptPrefix")
+        or BUILTIN_THEMES["global"]["artDirection"]["promptPrefix"]
+    ).strip()
+    avoid = (art.get("avoidPrompt") or "").strip()
+    avoid_clause = f" {avoid}" if avoid else ""
 
     return (
-        f"Warm modern editorial gouache illustration showing a concrete human or physical "
-        f"cause-and-effect micro-story that vividly depicts the concept '{word}'{meaning_clause}."
+        f"{prefix} that vividly depicts the concept '{word}'{meaning_clause}."
         f"{scene_hint} Clear 3-beat staging (actor/setting, visible action, observable consequence). "
         f"Color direction: {mood}. 16:9 widescreen composition, crisp storybook inkwork, "
-        f"restrained harmonious palette, no borders or frames. {TEXT_FREE_RULE}"
+        f"restrained harmonious palette, no borders or frames.{avoid_clause} {TEXT_FREE_RULE}"
     )
 
 
@@ -193,9 +361,12 @@ def process_word(
     api_key: str,
     endpoint: str,
     quality: int,
+    out_dir: Path,
+    theme_id: str,
+    theme_cfg: dict[str, Any],
 ) -> bool:
-    prompt = make_prompt(word, entry)
-    dest = IMAGES_DIR / f"{word}.webp"
+    prompt = make_prompt(word, entry, theme_id=theme_id, theme_cfg=theme_cfg)
+    dest = out_dir / f"{word}.webp"
 
     for attempt in range(5):
         try:
@@ -228,29 +399,63 @@ def process_word(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Optional CLI to generate text-free 16:9 800x450 WebP images.")
+    themes = load_themes()
+    theme_choices = list(themes.keys())
+
+    parser = argparse.ArgumentParser(
+        description="Optional CLI to generate text-free 16:9 800x450 WebP images with cultural theme presets."
+    )
+    parser.add_argument(
+        "--theme",
+        choices=theme_choices,
+        default=DEFAULT_THEME,
+        help="Cultural art-direction preset from data/themes.json (default: vi).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="Explicit output directory (overrides --themed-dir; defaults to images/).",
+    )
+    parser.add_argument(
+        "--themed-dir",
+        action="store_true",
+        help="Write to images/themes/<theme>/ (from data/themes.json) instead of images/ (global always uses images/).",
+    )
     parser.add_argument("--words", nargs="*", help="Only generate listed headwords.")
     parser.add_argument("--limit", type=int, default=0, help="Stop after N words (0 = no limit).")
     parser.add_argument("--workers", type=int, default=4, help="Concurrent request workers (default: 4).")
     parser.add_argument("--delay", type=float, default=1.2, help="Seconds between task submissions.")
     parser.add_argument("--quality", type=int, default=85, help="WebP quality 1-100 (default: 85).")
-    parser.add_argument("--force", action="store_true", help="Regenerate even if images/<word>.webp already exists.")
+    parser.add_argument("--force", action="store_true", help="Regenerate even if target <word>.webp already exists.")
     parser.add_argument("--dry-run", action="store_true", help="Print prompts without calling any API.")
     args = parser.parse_args()
+
+    theme_id = args.theme
+    theme_cfg = themes[theme_id]
+    out_dir = resolve_out_dir(theme_id, theme_cfg, args.out_dir, args.themed_dir)
 
     all_words = [w.strip() for w in WORDS_FILE.read_text(encoding="utf-8").splitlines() if w.strip()]
     entries = load_entries()
     selected = args.words if args.words else all_words
-    todo = [w for w in selected if args.force or not is_valid_webp(IMAGES_DIR / f"{w}.webp")]
+    todo = [w for w in selected if args.force or not is_valid_webp(out_dir / f"{w}.webp")]
     if args.limit > 0:
         todo = todo[: args.limit]
 
     model, endpoint = get_model_and_endpoint()
-    print(f"Model: {model} | Target: {TARGET_SIZE[0]}x{TARGET_SIZE[1]} WebP | Queued: {len(todo)}/{len(selected)}")
+    try:
+        display_out = str(out_dir.relative_to(ROOT))
+    except ValueError:
+        display_out = str(out_dir)
+    print(
+        f"Model: {model} | Theme: {theme_id} ({theme_cfg.get('name', theme_id)}) | "
+        f"Out: {display_out}/ | Target: {TARGET_SIZE[0]}x{TARGET_SIZE[1]} WebP | "
+        f"Queued: {len(todo)}/{len(selected)}"
+    )
 
     if args.dry_run:
-        for w in todo[:5]:
-            print(f"\n--- {w} ---\n{make_prompt(w, entries.get(w, {'word': w}))}")
+        sample = todo[:5] if todo else selected[:5]
+        for w in sample:
+            print(f"\n--- {w} [{theme_id}] ---\n{make_prompt(w, entries.get(w, {'word': w}), theme_id, theme_cfg)}")
         return 0
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -258,13 +463,23 @@ def main() -> int:
         print('Error: GEMINI_API_KEY not set. Run: export GEMINI_API_KEY="..."', file=sys.stderr)
         return 1
 
-    IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     ok_count = 0
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futures = {}
         for i, word in enumerate(todo, 1):
             fut = pool.submit(
-                process_word, i, len(todo), word, entries.get(word, {"word": word}), api_key, endpoint, args.quality
+                process_word,
+                i,
+                len(todo),
+                word,
+                entries.get(word, {"word": word}),
+                api_key,
+                endpoint,
+                args.quality,
+                out_dir,
+                theme_id,
+                theme_cfg,
             )
             futures[fut] = word
             if i < len(todo) and args.delay > 0:
@@ -273,7 +488,7 @@ def main() -> int:
             if fut.result():
                 ok_count += 1
 
-    print(f"\nDone: {ok_count}/{len(todo)} generated -> {IMAGES_DIR}/")
+    print(f"\nDone: {ok_count}/{len(todo)} generated -> {display_out}/")
     print("Inspect every generated image visually for stray text before adding it to data/clean_images.json.")
     return 0 if ok_count == len(todo) else 1
 

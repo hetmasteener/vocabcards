@@ -19,8 +19,60 @@
     legacyQueue: 'vocab_queue'
   });
 
+  const CULTURAL_THEMES = Object.freeze({
+    vi: Object.freeze({
+      id: 'vi',
+      label: 'Vietnamese (Active)',
+      available: true,
+      lang: 'vi',
+      meaningLabel: 'Tiếng Việt',
+      meaningButtonShow: 'Show Vietnamese meaning',
+      meaningButtonHide: 'Hide Vietnamese meaning',
+      exampleLabel: 'Everyday Vietnam Example',
+      hintLabel: 'Vietnamese hint',
+      searchPlaceholder: 'Search…'
+    }),
+    global: Object.freeze({
+      id: 'global',
+      label: 'English only (Global)',
+      available: true,
+      lang: 'en',
+      meaningLabel: '',
+      meaningButtonShow: '',
+      meaningButtonHide: '',
+      exampleLabel: 'Everyday Example',
+      hintLabel: '',
+      searchPlaceholder: 'Search…'
+    }),
+    hi: Object.freeze({
+      id: 'hi',
+      label: 'Hindi (Coming soon)',
+      available: false,
+      lang: 'hi',
+      meaningLabel: 'हिन्दी',
+      meaningButtonShow: 'Show Hindi meaning',
+      meaningButtonHide: 'Hide Hindi meaning',
+      exampleLabel: 'Everyday India Example',
+      hintLabel: 'Hindi hint',
+      searchPlaceholder: 'Search…'
+    }),
+    zh: Object.freeze({
+      id: 'zh',
+      label: 'Chinese (Coming soon)',
+      available: false,
+      lang: 'zh',
+      meaningLabel: '中文',
+      meaningButtonShow: 'Show Chinese meaning',
+      meaningButtonHide: 'Hide Chinese meaning',
+      exampleLabel: 'Everyday China Example',
+      hintLabel: 'Chinese hint',
+      searchPlaceholder: 'Search…'
+    })
+  });
+
   const DEFAULT_PREFS = Object.freeze({
     schemaVersion: SCHEMA_VERSION,
+    culturalTheme: 'vi',
     viMode: 'tap',
     theme: 'auto',
     studyMode: 'flashcard',
@@ -44,15 +96,17 @@
     vi_tip: '',
     cleanImg: false,
     imgKind: 'wide',
+    themeImgs: null,
     ttsText: null,
     matchForms: null,
     sceneCaption: ''
   });
 
   const VALID_STATES = new Set(['new', 'learning', 'review', 'relearning']);
+  const VALID_CULTURAL_THEMES = new Set(['vi', 'global']);
   const VALID_VI_MODES = new Set(['on', 'tap', 'off']);
   const VALID_THEMES = new Set(['auto', 'light', 'dark']);
-  const VALID_MODES = new Set(['flashcard', 'cloze', 'sprint']);
+  const VALID_MODES = new Set(['flashcard', 'cloze', 'sprint', 'about']);
   const VALID_ORDERS = new Set(['smart', 'az']);
   const VALID_FILTERS = new Set(['all', 'due', 'new', 'mastered', 'illustrated']);
   const VALID_SLOW_RATES = [0.72, 0.75, 0.78];
@@ -141,6 +195,7 @@
         vi_tip: typeof raw.vi_tip === 'string' ? raw.vi_tip : '',
         cleanImg: raw.cleanImg === true || imgKind === 'clean',
         imgKind,
+        themeImgs: isPlainObj(raw.themeImgs) ? raw.themeImgs : null,
         ttsText: (typeof raw.ttsText === 'string' && raw.ttsText.trim()) ? raw.ttsText.trim() : null,
         matchForms: Array.isArray(raw.matchForms) ? raw.matchForms.filter(s => typeof s === 'string' && s.trim()) : null,
         sceneCaption: typeof raw.sceneCaption === 'string' ? raw.sceneCaption : ''
@@ -1062,6 +1117,8 @@
     foldedIndex: [],
     renderSeq: 0,
     searchTimer: null,
+    deckOptionsOpen: false,
+    searchOverlayOpen: false,
     modalOpener: null,
     resetArmed: false,
     resetTimer: null,
@@ -1070,9 +1127,18 @@
     toastTimer: null
   };
 
+  function getActiveThemeConfig() {
+    return CULTURAL_THEMES[appState.prefs.culturalTheme] || CULTURAL_THEMES.vi;
+  }
+
+  function isViThemeActive() {
+    return appState.prefs.culturalTheme === 'vi';
+  }
+
   function validatePrefs(raw) {
     const out = { ...DEFAULT_PREFS };
     if (!isPlainObj(raw)) return out;
+    if (VALID_CULTURAL_THEMES.has(raw.culturalTheme)) out.culturalTheme = raw.culturalTheme;
     if (VALID_VI_MODES.has(raw.viMode)) out.viMode = raw.viMode;
     if (VALID_THEMES.has(raw.theme)) out.theme = raw.theme;
     if (VALID_MODES.has(raw.studyMode)) out.studyMode = raw.studyMode;
@@ -1255,7 +1321,7 @@
       appState.srs.desiredRetention = appState.prefs.desiredRetention;
       saveSrs();
       if (migratedCount > 0 && typeof document !== 'undefined') {
-        showToast(`Migrated ${migratedCount} known word${migratedCount === 1 ? '' : 's'} to FSRS-6.`);
+        showToast(`Migrated ${migratedCount} known word${migratedCount === 1 ? '' : 's'} to adaptive review.`);
       }
       return;
     }
@@ -1295,7 +1361,7 @@
       appState.corruptBackupNotice = true;
       saveSrs();
       if (typeof document !== 'undefined') {
-        showToast('Stored SRS data was unreadable — backup saved locally and restored from known words.', 6500);
+        showToast('Saved study data was unreadable — backup saved locally and restored from known words.', 6500);
       }
     }
   }
@@ -1380,6 +1446,7 @@
   function searchLexicon(query, limit = 12) {
     const q = foldVi(String(query || '').trim().replace(/\s+/g, ' '));
     if (!q) return [];
+    const includeVi = isViThemeActive();
     const results = [];
     for (let i = 0; i < appState.foldedIndex.length; i++) {
       const row = appState.foldedIndex[i];
@@ -1401,21 +1468,29 @@
       }
       if (row.colF && row.colF.includes(q)) {
         score = Math.max(score, 44);
-        tags.push('Colloc');
+        tags.push('Phrase');
       }
-      if (row.viF && row.viF.includes(q)) {
-        score = Math.max(score, 42);
-        tags.push('VI');
-      } else if (row.tipF && row.tipF.includes(q)) {
-        score = Math.max(score, 34);
-        tags.push('Hán-Việt');
+      if (includeVi) {
+        if (row.viF && row.viF.includes(q)) {
+          score = Math.max(score, 42);
+          tags.push('VI');
+        } else if (row.tipF && row.tipF.includes(q)) {
+          score = Math.max(score, 34);
+          tags.push('Hán-Việt');
+        }
       }
       if (row.defF && row.defF.includes(q)) {
         score = Math.max(score, 30);
         tags.push('Def');
       }
       if (score > 0) {
-        results.push({ word: row.word, def: row.def, vi: row.vi, score, tags: tags.slice(0, 2) });
+        results.push({
+          word: row.word,
+          def: row.def,
+          vi: includeVi ? row.vi : '',
+          score,
+          tags: tags.slice(0, 2)
+        });
       }
     }
     results.sort((a, b) => b.score - a.score || a.word.localeCompare(b.word));
@@ -1500,6 +1575,21 @@
     return `images/${encodeURIComponent(String(word).normalize('NFC'))}.webp`;
   }
 
+  function resolveImageUrl(word, meta, activeTheme = appState.prefs.culturalTheme) {
+    const encoded = encodeURIComponent(String(word).normalize('NFC'));
+    const themeId = typeof activeTheme === 'string' && activeTheme ? activeTheme : '';
+    if (themeId && meta && isPlainObj(meta.themeImgs) && hasOwn(meta.themeImgs, themeId)) {
+      const entry = meta.themeImgs[themeId];
+      if (typeof entry === 'string' && entry.trim()) {
+        return entry.trim();
+      }
+      if (entry === true) {
+        return `images/themes/${encodeURIComponent(themeId)}/${encoded}.webp`;
+      }
+    }
+    return `images/${encoded}.webp`;
+  }
+
   function createSafeImageFigure(word, meta, options = {}) {
     // options: { mode: 'back' | 'frontHint' | 'cloze', revealAlt: boolean, showCaption: boolean, expandLegacy: boolean, onToggleLegacy }
     const imgKind = meta.imgKind || (meta.cleanImg ? 'clean' : 'wide');
@@ -1516,7 +1606,7 @@
     if (options.mode === 'frontHint' && isOutlier) {
       return el('p', {
         className: 'hint-note',
-        text: 'Legacy illustration hidden pre-reveal to prevent answer leaks.'
+        text: 'Older illustration hidden before reveal so it does not spoil the word.'
       });
     }
 
@@ -1528,7 +1618,7 @@
           id: btnId,
           className: 'btn btn-secondary btn-sm',
           'aria-expanded': 'false',
-          text: `View legacy illustration (${imgKind})`,
+          text: `View older illustration (${imgKind})`,
           onClick: options.onToggleLegacy
         })
       ]);
@@ -1551,6 +1641,10 @@
       text: 'Illustration unavailable for this entry.'
     });
 
+    const primaryUrl = resolveImageUrl(word, meta);
+    const defaultUrl = buildImageUrl(word);
+    let triedDefault = primaryUrl === defaultUrl;
+
     img.addEventListener('load', () => {
       if (seq !== appState.renderSeq || img.dataset.word !== word) return;
       wrap.hidden = false;
@@ -1558,16 +1652,21 @@
     });
     img.addEventListener('error', () => {
       if (seq !== appState.renderSeq || img.dataset.word !== word) return;
+      if (!triedDefault) {
+        triedDefault = true;
+        img.src = defaultUrl;
+        return;
+      }
       img.removeAttribute('src');
       wrap.hidden = true;
       fallback.hidden = false;
     });
 
-    img.src = buildImageUrl(word);
+    img.src = primaryUrl;
     wrap.appendChild(img);
 
     if (useCrop) {
-      wrap.appendChild(el('span', { className: 'img-tag', text: 'Legacy crop' }));
+      wrap.appendChild(el('span', { className: 'img-tag', text: 'Cropped archive art' }));
     }
 
     const figChildren = [wrap, fallback];
@@ -1580,7 +1679,7 @@
           type: 'button',
           className: 'btn btn-ghost btn-sm',
           'aria-expanded': 'true',
-          text: 'Hide legacy illustration',
+          text: 'Hide older illustration',
           onClick: options.onToggleLegacy
         })
       ]));
@@ -1643,18 +1742,44 @@
     speakText(meta.ttsText || word, slow ? appState.prefs.slowRate : 1.0);
   }
 
-  function createAudioBtn(label, onClick, small = false, ariaLabel = null) {
+  function createSpeakerSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const poly = document.createElementNS(ns, 'polygon');
+    poly.setAttribute('points', '11 5 6 9 2 9 2 15 6 15 11 19 11 5');
+    const p1 = document.createElementNS(ns, 'path');
+    p1.setAttribute('d', 'M15.54 8.46a5 5 0 0 1 0 7.07');
+    const p2 = document.createElementNS(ns, 'path');
+    p2.setAttribute('d', 'M19.07 4.93a10 10 0 0 1 0 14.14');
+    svg.appendChild(poly);
+    svg.appendChild(p1);
+    svg.appendChild(p2);
+    return svg;
+  }
+
+  function createAudioBtn(label, onClick, small = false, ariaLabel = null, withIcon = true) {
     const available = appState.speechAvailable;
     const accessible = ariaLabel || label;
+    const children = available
+      ? (withIcon ? [createSpeakerSvg(), document.createTextNode(label)] : [document.createTextNode(label)])
+      : [document.createTextNode('Audio unavailable')];
     return el('button', {
       type: 'button',
       className: 'audio-btn' + (small ? ' audio-btn-sm' : ''),
       disabled: !available,
       title: available ? accessible : 'Audio unavailable in this browser',
       'aria-label': available ? accessible : 'Audio unavailable',
-      text: available ? label : 'Audio unavailable',
       onClick
-    });
+    }, children);
   }
 
   /* ------------------------------------------------------------------ *
@@ -1757,31 +1882,25 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 14. Shared UI Builders (Badges, VI Bridge, Grading Bar)            *
+   * 14. Shared UI Builders (Badges, Meaning Bridge, Grading Bar)       *
    * ------------------------------------------------------------------ */
 
   function createSrsBadge(card, now = Date.now()) {
     let label = 'New';
     let stateAttr = 'new';
     if (isMastered(card)) {
-      const days = Math.max(1, Math.round(card.s));
-      label = `Mastered · ${days}d`;
+      label = 'Mastered';
       stateAttr = 'mastered';
-    } else if (card.state === 'learning') {
+    } else if (card.state === 'learning' || card.state === 'relearning') {
       label = 'Learning';
-      stateAttr = 'learning';
-    } else if (card.state === 'relearning') {
-      label = 'Relearning';
-      stateAttr = 'relearning';
+      stateAttr = card.state;
     } else if (card.state === 'review') {
-      const tDays = card.lastReview > 0 ? Math.max(0, (now - card.lastReview) / DAY_MS) : 0;
-      const pct = Math.round(retrievability(tDays, card.s) * 100);
       if (card.due <= now) {
-        label = `Due · R: ${pct}%`;
+        label = 'Due today';
         stateAttr = 'due';
       } else {
         const days = Math.max(1, Math.round((card.due - now) / DAY_MS));
-        label = `${days}d · R: ${pct}%`;
+        label = `Next in ${days}d`;
         stateAttr = 'review';
       }
     }
@@ -1790,36 +1909,75 @@
 
   function createToneBadge(tone) {
     const t = (tone === 'positive' || tone === 'negative' || tone === 'neutral') ? tone : 'neutral';
-    const label = t === 'positive' ? '+ Positive' : (t === 'negative' ? '− Negative' : '± Neutral');
+    const label = t === 'positive' ? 'Positive' : (t === 'negative' ? 'Negative' : 'Neutral');
     return el('span', { className: 'tone-badge', dataset: { tone: t }, text: label });
   }
 
   function createViSection(word, meta, card, context) {
     // context: { isRevealed, isOpen, onToggle, idSuffix }
+    if (!isViThemeActive()) return null;
     if (!meta.vi || appState.prefs.viMode === 'off') return null;
     if (!context.isRevealed) return null;
 
+    const themeCfg = getActiveThemeConfig();
     const wrap = el('div', { className: 'vi-section' });
     const panelId = `viPanel-${context.idSuffix}`;
 
     if (appState.prefs.viMode === 'tap') {
-      const btn = el('button', {
-        type: 'button',
-        className: 'btn btn-secondary btn-sm',
-        'aria-expanded': String(Boolean(context.isOpen)),
-        'aria-controls': panelId,
-        onClick: context.onToggle
-      }, [
-        el('span', { lang: 'vi', text: context.isOpen ? 'Ẩn Tiếng Việt' : 'Hiện Tiếng Việt' }),
-        document.createTextNode(' · [V]')
+      const btnRow = el('div', { className: 'vi-controls-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm vi-reveal-btn',
+          'aria-expanded': String(Boolean(context.isOpen)),
+          'aria-controls': panelId,
+          text: `${context.isOpen ? themeCfg.meaningButtonHide : themeCfg.meaningButtonShow} · [V]`,
+          onClick: context.onToggle
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm vi-pref-btn',
+          title: 'Show Vietnamese meaning automatically on card backs',
+          'aria-label': 'Always show Vietnamese meaning on card backs',
+          text: 'Always show',
+          onClick: () => {
+            appState.prefs.viMode = 'on';
+            savePrefs();
+            showToast('Vietnamese meaning will now show automatically on card backs.');
+            renderActiveMode();
+          }
+        })
       ]);
-      wrap.appendChild(btn);
+      wrap.appendChild(btnRow);
     }
 
     const showBox = appState.prefs.viMode === 'on' || context.isOpen;
     if (showBox) {
+      const boxHeader = el('div', { className: 'vi-box-header' }, [
+        el('span', { className: 'field-label' }, [
+          el('span', { lang: 'vi', text: 'Tiếng Việt' }),
+          document.createTextNode(' · Vietnamese Meaning')
+        ]),
+        appState.prefs.viMode === 'on'
+          ? el('button', {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm vi-pref-btn',
+              title: 'Hide Vietnamese meaning until you tap to reveal',
+              'aria-label': 'Switch Vietnamese meaning to show on tap',
+              text: 'On tap',
+              onClick: () => {
+                appState.prefs.viMode = 'tap';
+                appState.viRevealed = false;
+                appState.clozeViShown = false;
+                if (appState.sprint) appState.sprint.currentViOpen = false;
+                savePrefs();
+                showToast('Vietnamese meaning set to show on tap.');
+                renderActiveMode();
+              }
+            })
+          : null
+      ]);
       const boxChildren = [
-        el('span', { className: 'field-label', lang: 'vi', text: 'Tiếng Việt' }),
+        boxHeader,
         el('p', { className: 'vi-gloss', lang: 'vi', text: meta.vi })
       ];
       if (meta.vi_tip) {
@@ -1830,18 +1988,20 @@
       wrap.appendChild(el('div', { id: panelId, hidden: true }));
     }
 
-    // Adaptive nudge when VI: On and card is maturing
+    // Adaptive nudge when Always show is active and card is maturing
     if (appState.prefs.viMode === 'on' && card.s >= 14 && card.reps >= 3 && !appState.nudgeDismissed.has(word)) {
       wrap.appendChild(el('div', { className: 'vi-nudge' }, [
-        el('span', { text: 'Strong memory! Try VI: Tap to build L2-first recall.' }),
+        el('span', { text: 'Strong memory! Try "Show on tap" to test English-first recall.' }),
         el('button', {
           type: 'button',
           className: 'btn btn-ghost btn-sm',
-          text: 'Switch to Tap',
+          text: 'Switch to On tap',
           onClick: () => {
             appState.prefs.viMode = 'tap';
+            appState.viRevealed = false;
+            appState.clozeViShown = false;
+            if (appState.sprint) appState.sprint.currentViOpen = false;
             savePrefs();
-            updateViToggleUI();
             renderActiveMode();
           }
         })
@@ -1872,7 +2032,7 @@
         reason = 'Hint used — capped at Hard';
       } else if (opts.mode === 'cloze' && it.g === 4) {
         disabled = true;
-        reason = 'Easy disabled in Cloze MCQ (use Cards for unprompted recall)';
+        reason = 'Easy is reserved for Cards (unprompted recall)';
       }
 
       const sim = applyFsrsGrade(card, it.g, {
@@ -1881,7 +2041,7 @@
         hintUsed: opts.hintUsed,
         desiredRetention: r
       });
-      const intervalStr = opts.isRetry ? 'Sprint retry' : formatDuration(sim.due - now);
+      const intervalStr = opts.isRetry ? 'Practice retry' : formatDuration(sim.due - now);
 
       return el('button', {
         type: 'button',
@@ -1901,7 +2061,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 15. Mode 1: Flashcard (Dual-Code)                                  *
+   * 15. Mode 1: Cards (Flashcards)                                     *
    * ------------------------------------------------------------------ */
 
   function renderFlashcard() {
@@ -1916,10 +2076,10 @@
       updateProgressBar(0, 1);
       const isIllus = appState.prefs.activeFilter === 'illustrated';
       const msg = isIllus
-        ? 'No clean illustrated cards are registered in enrichments.js yet.'
+        ? 'No upgraded illustrations are registered yet.'
         : 'No cards match this filter right now.';
       mount.replaceChildren(el('div', { className: 'empty-card' }, [
-        el('h2', { className: 'briefing-title', text: 'Nothing in this queue' }),
+        el('h2', { className: 'panel-title', text: 'Nothing in this queue' }),
         el('p', { className: 'setting-desc', text: msg }),
         el('div', { className: 'cta-row' }, [
           el('button', {
@@ -1943,8 +2103,8 @@
       counter.textContent = `${total} / ${total} · Complete`;
       updateProgressBar(total, total);
       mount.replaceChildren(el('div', { className: 'empty-card' }, [
-        el('h2', { className: 'briefing-title', text: 'Session pass complete' }),
-        el('p', { className: 'setting-desc', text: 'You reached the end of the current deck filter. Space your reviews across days for stronger long-term retention.' }),
+        el('h2', { className: 'panel-title', text: 'Session pass complete' }),
+        el('p', { className: 'setting-desc', text: 'You reached the end of the current filter. Space your reviews across days for stronger long-term memory.' }),
         el('div', { className: 'cta-row' }, [
           el('button', {
             type: 'button',
@@ -1955,7 +2115,7 @@
           el('button', {
             type: 'button',
             className: 'btn btn-secondary',
-            text: 'Review Due Deck',
+            text: 'Review Due Cards',
             onClick: () => setFilter('due')
           }),
           el('button', {
@@ -1998,12 +2158,14 @@
         text: '← Previous',
         onClick: () => navigateCard(-1)
       }),
-      el('button', {
-        type: 'button',
-        className: 'btn btn-ghost',
-        text: appState.flipped ? 'Show Front' : 'Show Answer',
-        onClick: toggleFlip
-      }),
+      appState.flipped
+        ? el('button', {
+            type: 'button',
+            className: 'btn btn-ghost',
+            text: 'Show Front',
+            onClick: toggleFlip
+          })
+        : null,
       el('button', {
         type: 'button',
         className: 'btn btn-secondary',
@@ -2027,7 +2189,7 @@
   }
 
   function buildFlashcardNode(word, meta, card, def, sGlobal, sViet, opts) {
-    const slowLabel = `${appState.prefs.slowRate.toFixed(2)}× Slow`;
+    const slowRateStr = `${appState.prefs.slowRate.toFixed(2)}×`;
     const isFlipped = opts.flipped !== undefined ? opts.flipped : appState.flipped;
     const isHintUsed = opts.hintUsed !== undefined ? opts.hintUsed : appState.hintUsed;
     const isHintOpen = opts.hintOpen !== undefined ? opts.hintOpen : appState.hintOpen;
@@ -2058,8 +2220,8 @@
           el('h2', { className: 'headword-lg', text: word }),
           el('p', { className: 'shadow-cue', text: 'Say aloud first, then listen.' }),
           el('div', { className: 'audio-row' }, [
-            createAudioBtn('1.0× Listen', () => speakWord(word, false), false, `Play ${word} at normal speed`),
-            createAudioBtn(slowLabel, () => speakWord(word, true), false, `Play ${word} at slow speed (${appState.prefs.slowRate.toFixed(2)}×)`)
+            createAudioBtn('Listen', () => speakWord(word, false), false, `Play ${word} at normal speed (1.0×)`, true),
+            createAudioBtn(`Slow (${slowRateStr})`, () => speakWord(word, true), false, `Play ${word} at slow speed (${slowRateStr})`, false)
           ])
         ]),
         el('div', { className: 'hint-bar' }, [
@@ -2115,7 +2277,7 @@
       return article;
     }
 
-    // Back face
+    // Back face — calm hierarchy: Visual -> Headword + Definition -> Examples -> Vietnamese Meaning -> Compact Metadata
     const imgFig = createSafeImageFigure(word, meta, {
       mode: 'back',
       revealAlt: true,
@@ -2139,18 +2301,32 @@
         ]),
         el('div', { className: 'meta-line' }, [
           headBadges,
-          createAudioBtn('1.0×', () => speakWord(word, false), true, `Play ${word} at normal speed`),
-          createAudioBtn(`${appState.prefs.slowRate.toFixed(2)}×`, () => speakWord(word, true), true, `Play ${word} at slow speed (${appState.prefs.slowRate.toFixed(2)}×)`)
+          createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${word} at normal speed (1.0×)`, true),
+          createAudioBtn(`Slow`, () => speakWord(word, true), true, `Play ${word} slowly (${slowRateStr})`, false)
         ])
       ]),
       el('p', { className: 'definition-text', text: def })
     ];
 
+    const themeCfg = getActiveThemeConfig();
+    const sentsStack = el('div', { className: 'sentences-stack' });
+    if (sGlobal) sentsStack.appendChild(createSentenceBlock('Global Example', sGlobal, word, meta));
+    if (sViet) sentsStack.appendChild(createSentenceBlock(themeCfg.exampleLabel, sViet, word, meta));
+    if (sGlobal || sViet) bodyChildren.push(sentsStack);
+
+    const viSec = createViSection(word, meta, card, {
+      isRevealed: true,
+      isOpen: isViOpen,
+      idSuffix,
+      onToggle: onToggleVi
+    });
+    if (viSec) bodyChildren.push(viSec);
+
     if (meta.collocation || meta.synonyms.length > 0) {
       const cs = el('div', { className: 'colloc-syn-row' });
       if (meta.collocation) {
         cs.appendChild(el('div', { className: 'meta-line' }, [
-          el('span', { className: 'field-label', text: 'Collocation' }),
+          el('span', { className: 'field-label', text: 'Common phrase' }),
           el('span', { className: 'colloc-chip', text: meta.collocation })
         ]));
       }
@@ -2163,34 +2339,12 @@
       bodyChildren.push(cs);
     }
 
-    const sentsStack = el('div', { className: 'sentences-stack' });
-    if (sGlobal) sentsStack.appendChild(createSentenceBlock('Global / Academic', sGlobal, word, meta));
-    if (sViet) sentsStack.appendChild(createSentenceBlock('Familiar / Vietnamese Context', sViet, word, meta));
-    if (sGlobal || sViet) bodyChildren.push(sentsStack);
-
-    const viSec = createViSection(word, meta, card, {
-      isRevealed: true,
-      isOpen: isViOpen,
-      idSuffix,
-      onToggle: onToggleVi
-    });
-    if (viSec) bodyChildren.push(viSec);
-
     if (isHintUsed) {
       bodyChildren.push(el('span', {
         className: 'hint-cap-note',
         text: 'Hint was opened on front — Good and Easy are disabled (Hard max).'
       }));
     }
-
-    bodyChildren.push(el('div', { className: 'card-footer-link' }, [
-      el('button', {
-        type: 'button',
-        className: 'btn btn-ghost btn-sm',
-        text: 'Flip to front · [Space]',
-        onClick: opts.onFlip
-      })
-    ]));
 
     article.appendChild(el('div', { className: 'card-back-body' }, bodyChildren));
     return article;
@@ -2202,10 +2356,13 @@
     return el('div', { className: 'sentence-block' }, [
       el('div', { className: 'sentence-header' }, [
         el('span', { className: 'field-label', text: label }),
-        el('div', { className: 'meta-line' }, [
-          createAudioBtn('1.0×', () => speakText(sentence, 1.0), true, `Play ${label} sentence for ${word} at normal speed`),
-          createAudioBtn(`${appState.prefs.slowRate.toFixed(2)}×`, () => speakText(sentence, appState.prefs.slowRate), true, `Play ${label} sentence for ${word} at slow speed`)
-        ])
+        createAudioBtn(
+          'Listen',
+          e => speakText(sentence, e && e.shiftKey ? appState.prefs.slowRate : 1.0),
+          true,
+          `Play ${label} sentence for ${word} (Shift+click for slow)`,
+          true
+        )
       ]),
       p
     ]);
@@ -2263,7 +2420,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 16. Mode 2: Active Cloze Quiz (ILH Plus Evaluation Mode)           *
+   * 16. Mode 2: Context Quiz (Fill in the Blank)                       *
    * ------------------------------------------------------------------ */
 
   function pickNextClozeWord() {
@@ -2283,8 +2440,13 @@
     const options = buildClozeOptions(word, card.reps);
     const [s0, s1] = getSentences(word);
 
-    // Deterministic sentence alternation via lastSentIdx
-    const primaryIdx = card.lastSentIdx === 1 ? 0 : 1;
+    // Deterministic sentence alternation; prefer Global first on unseen cards in English-only theme
+    let primaryIdx;
+    if (!isViThemeActive() && card.reps === 0) {
+      primaryIdx = 0;
+    } else {
+      primaryIdx = card.lastSentIdx === 1 ? 0 : 1;
+    }
     const altIdx = 1 - primaryIdx;
     const sents = [s0, s1];
 
@@ -2322,11 +2484,11 @@
     if (!mount || !counter) return;
 
     if (appState.queue.length === 0) {
-      counter.textContent = 'Cloze Quiz · 0 / 0';
+      counter.textContent = 'Context Quiz · 0 / 0';
       updateProgressBar(0, 1);
       mount.replaceChildren(el('div', { className: 'empty-card' }, [
-        el('h2', { className: 'briefing-title', text: 'No cards in this filter' }),
-        el('p', { className: 'setting-desc', text: 'Switch to All Cards or New to continue Active Cloze evaluation.' }),
+        el('h2', { className: 'panel-title', text: 'No cards in this filter' }),
+        el('p', { className: 'setting-desc', text: 'Switch to All or New to keep practicing Context Quiz.' }),
         el('button', { type: 'button', className: 'btn btn-primary', text: 'Show All Cards', onClick: () => setFilter('all') })
       ]));
       return;
@@ -2334,11 +2496,11 @@
 
     if (appState.deckComplete) {
       const totalDone = appState.queue.length;
-      counter.textContent = `Cloze · ${totalDone} / ${totalDone} · Complete`;
+      counter.textContent = `Context Quiz · ${totalDone} / ${totalDone} · Complete`;
       updateProgressBar(totalDone, totalDone);
       mount.replaceChildren(el('div', { className: 'empty-card' }, [
-        el('h2', { className: 'briefing-title', text: 'Session pass complete' }),
-        el('p', { className: 'setting-desc', text: 'You reached the end of the current Cloze filter. Space your reviews across days for stronger long-term retention.' }),
+        el('h2', { className: 'panel-title', text: 'Session pass complete' }),
+        el('p', { className: 'setting-desc', text: 'You reached the end of this filter. Space your reviews across days for stronger long-term memory.' }),
         el('div', { className: 'cta-row' }, [
           el('button', {
             type: 'button',
@@ -2349,7 +2511,7 @@
           el('button', {
             type: 'button',
             className: 'btn btn-secondary',
-            text: 'Review Due Deck',
+            text: 'Review Due Cards',
             onClick: () => setFilter('due')
           }),
           el('button', {
@@ -2376,7 +2538,7 @@
     const meta = getMeta(word);
     const card = getCard(word);
     const total = appState.queue.length;
-    counter.textContent = `Cloze · ${appState.idx + 1} / ${total}`;
+    counter.textContent = `Context Quiz · ${appState.idx + 1} / ${total}`;
     updateProgressBar(appState.idx + 1, total);
 
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
@@ -2388,7 +2550,7 @@
       isRetry: false,
       onPick: opt => handleClozePick(opt),
       onHint: triggerClozeHint,
-      onRevealVi: triggerClozeViEscape,
+      onRevealVi: triggerClozeViHint,
       onToggleFeedbackVi: () => {
         appState.clozeViShown = !appState.clozeViShown;
         renderCloze();
@@ -2401,6 +2563,7 @@
 
   function buildClozeNode(word, meta, card, options, promptObj, ctx) {
     const idSuffix = ctx.idSuffix || 'cloze';
+    const themeCfg = getActiveThemeConfig();
     const article = el('article', { className: 'study-card is-entering' });
 
     // Image only shown when cleanImg (or user explicitly opted into legacy cropped widescreens)
@@ -2418,7 +2581,7 @@
     if (promptObj && promptObj.kind === 'sentence') {
       badges.appendChild(el('span', {
         className: 'srs-badge',
-        text: promptObj.sentIdx === 0 ? 'Global Context' : 'Vietnamese Context'
+        text: promptObj.sentIdx === 0 ? 'Global Example' : themeCfg.exampleLabel
       }));
     } else {
       badges.appendChild(el('span', { className: 'srs-badge', text: 'Definition Prompt' }));
@@ -2452,14 +2615,17 @@
           onClick: ctx.onHint
         })
       ];
-      if (meta.vi) {
+      if (isViThemeActive() && meta.vi && appState.prefs.viMode !== 'off') {
         hintBtns.push(el('button', {
           type: 'button',
           className: 'btn btn-ghost btn-sm',
-          text: 'Reveal Vietnamese (caps at Hard) · [Shift+V]',
+          text: `${themeCfg.hintLabel} · [Shift+V]`,
           disabled: ctx.hintLevel >= 2,
           onClick: ctx.onRevealVi
         }));
+        if (!ctx.hintUsed) {
+          hintBtns.push(el('span', { className: 'hint-inline-note', text: 'Caps at Hard' }));
+        }
       }
       if (ctx.hintUsed) {
         hintBtns.push(el('span', { className: 'hint-cap-note', text: 'Hint used — Hard max' }));
@@ -2471,12 +2637,12 @@
         const maskedColloc = (meta.collocation && re) ? meta.collocation.replace(re, '_____') : '';
         const safeColloc = Boolean(maskedColloc && maskedColloc !== meta.collocation && !hasResidualLeak(maskedColloc, word, meta));
         const partner = safeColloc
-          ? `Collocate hint: ${maskedColloc}`
+          ? `Phrase hint: ${maskedColloc}`
           : `Starts with "${word.slice(0, 1).toUpperCase()}" (${word.length} letters)`;
         const hintLines = [el('p', { className: 'hint-snippet', text: partner })];
-        if (ctx.hintLevel >= 2 && meta.vi) {
+        if (ctx.hintLevel >= 2 && isViThemeActive() && meta.vi) {
           hintLines.push(el('p', { className: 'vi-gloss' }, [
-            document.createTextNode('VI: '),
+            el('span', { className: 'field-label', lang: 'vi', text: 'Tiếng Việt: ' }),
             el('span', { lang: 'vi', text: meta.vi })
           ]));
         }
@@ -2519,12 +2685,12 @@
           el('p', {
             className: 'feedback-verdict ' + (isCorrect ? 'is-ok' : 'is-bad'),
             text: isCorrect
-              ? (ctx.hintUsed ? 'Correct (hint used — capped at Hard)' : 'Correct — well evaluated')
-              : `Not quite — correct answer is “${word}”`
+              ? (ctx.hintUsed ? 'Correct (hint used — capped at Hard)' : 'Correct!')
+              : `Not quite — the answer is “${word}”`
           }),
           el('div', { className: 'meta-line' }, [
-            createAudioBtn('1.0× Sentence', () => speakText(promptObj.rawSentence || word, 1.0), true, `Play completed sentence for ${word} at normal speed`),
-            createAudioBtn(`${appState.prefs.slowRate.toFixed(2)}× Word`, () => speakWord(word, true), true, `Play ${word} at slow speed`)
+            createAudioBtn('Listen', () => speakText(promptObj.rawSentence || word, 1.0), true, `Play completed sentence for ${word} at normal speed`, true),
+            createAudioBtn('Slow word', () => speakWord(word, true), true, `Play ${word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
           ])
         ])
       ];
@@ -2596,14 +2762,14 @@
     renderCloze();
   }
 
-  function triggerClozeViEscape() {
-    if (appState.clozeAnswered) return;
+  function triggerClozeViHint() {
+    if (appState.clozeAnswered || !isViThemeActive() || appState.prefs.viMode === 'off') return;
     const meta = getMeta(appState.clozeWord);
     if (!meta.vi) return;
     appState.clozeHintLevel = 2;
     appState.clozeHintUsed = true;
     appState.clozeViShown = true;
-    announce('Vietnamese gloss revealed. Maximum grade capped at Hard.');
+    announce('Vietnamese hint revealed. Maximum grade capped at Hard.');
     renderCloze();
   }
 
@@ -2647,7 +2813,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 17. Mode 3: 10-Word Crash Sprint (FSI/CIA Briefing Mode)           *
+   * 17. Mode 3: 10-Word Sprint                                         *
    * ------------------------------------------------------------------ */
 
   function startNewSprint() {
@@ -2658,9 +2824,9 @@
       const c = getCard(w);
       let phase = 'cloze';
       if (c.state === 'new') {
-        phase = 'briefing';
+        phase = 'preview';
       } else if (c.state === 'review' && c.s >= 7) {
-        // Alternate unprompted Flashcard recall and Active Cloze on consolidating/mature words
+        // Alternate unprompted Flashcard recall and Context Quiz on maturing words
         phase = ((c.reps + idx) % 2 === 0) ? 'flashcard' : 'cloze';
       }
       return {
@@ -2724,7 +2890,7 @@
       const meta = getMeta(item.word);
       const options = buildClozeOptions(item.word, card.reps + item.retries);
       const [s0, s1] = getSentences(item.word);
-      const idx = card.lastSentIdx === 1 ? 0 : 1;
+      const idx = (!isViThemeActive() && card.reps === 0) ? 0 : (card.lastSentIdx === 1 ? 0 : 1);
       let res = blankSentence(idx === 0 ? s0 : s1, item.word, meta, options);
       let usedIdx = idx;
       if (!res.ok) {
@@ -2770,7 +2936,7 @@
         sp.queue.splice(insertAt, 0, sp.queue[sp.cursor]);
       }
     } else {
-      // Intra-sprint retry: NEVER mutate s/due out to 6-7 days!
+      // Practice retry: never inflate long-term interval during same-session retry
       if (cleanPass || item.retries >= 2) {
         item.status = 'cleared';
       } else {
@@ -2786,11 +2952,27 @@
       sp.done = true;
       recordDailyEffort('sprint');
       updateFilterCounts();
-      announce('10-Word Crash Sprint complete.');
+      announce('10-Word Sprint complete.');
     } else {
       prepareCurrentSprintStep();
     }
     renderSprint();
+  }
+
+  function createSprintStreakNote() {
+    const { streak, restDaysLeft, activeToday } = computeStreak(appState.streak.activeDates);
+    const msg = streak > 0
+      ? `🔥 ${streak}-day streak · ${restDaysLeft} rest day${restDaysLeft === 1 ? '' : 's'} left this week${activeToday ? ' · Today complete' : ''}`
+      : `Daily habit: Finish 1 sprint (or 15 card reviews) to start your streak · ${restDaysLeft} rest days/week included.`;
+    return el('div', { className: 'sprint-streak-note' }, [
+      el('span', { text: msg }),
+      el('button', {
+        type: 'button',
+        className: 'btn btn-ghost btn-sm',
+        text: 'How streaks work',
+        onClick: openAboutProgress
+      })
+    ]);
   }
 
   function renderSprint() {
@@ -2801,27 +2983,28 @@
     if (!appState.sprint) {
       const previewCounts = computeFilterCounts();
       updateProgressBar(0, 1);
-      mount.replaceChildren(el('div', { className: 'briefing-card' }, [
-        el('h2', { className: 'briefing-title', text: '10-Word Crash Sprint' }),
+      mount.replaceChildren(el('div', { className: 'sprint-card' }, [
+        el('h2', { className: 'panel-title', text: '10-Word Sprint' }),
         el('p', {
           className: 'definition-text',
-          text: 'FSI/CIA Briefing Mode: interleaves Due reviews, Learning cards, and dispersed Smart Order new words while keeping synforms and near-synonyms apart.'
+          text: "Focus on 10 hand-picked words in ~3 minutes — mixing due reviews with new words spaced apart so look-alikes don't blur together. Any word you miss returns until it sticks."
         }),
+        createSprintStreakNote(),
         el('div', { className: 'stats-row' }, [
           el('div', { className: 'stat-tile' }, [
             el('span', { className: 'stat-num', text: String(Math.min(6, previewCounts.due)) }),
-            el('span', { className: 'stat-lbl', text: 'Due priority (max 6)' })
+            el('span', { className: 'stat-lbl', text: 'Due to review' })
           ]),
           el('div', { className: 'stat-tile' }, [
             el('span', { className: 'stat-num', text: String(previewCounts.new) }),
-            el('span', { className: 'stat-lbl', text: 'New pool' })
+            el('span', { className: 'stat-lbl', text: 'New words available' })
           ]),
           el('div', { className: 'stat-tile' }, [
-            el('span', { className: 'stat-num', text: '≤2' }),
-            el('span', { className: 'stat-lbl', text: 'Retries per word' })
+            el('span', { className: 'stat-num', text: 'Up to 2' }),
+            el('span', { className: 'stat-lbl', text: 'Practice retries' })
           ])
         ]),
-        el('p', { className: 'science-tip', text: 'Spaced recall builds 2× stronger 1-week retention than cramming.' }),
+        el('p', { className: 'science-tip', text: 'Short spaced sessions build far stronger long-term memory than cramming.' }),
         el('div', { className: 'cta-row' }, [
           el('button', { type: 'button', className: 'btn btn-primary', text: 'Start 10-Word Sprint', onClick: startNewSprint })
         ])
@@ -2853,7 +3036,8 @@
 
       const children = [
         pips,
-        el('h2', { className: 'briefing-title', text: 'Sprint Debrief' }),
+        el('h2', { className: 'panel-title', text: 'Sprint Summary' }),
+        createSprintStreakNote(),
         el('div', { className: 'stats-row' }, [
           el('div', { className: 'stat-tile' }, [
             el('span', { className: 'stat-num', text: `${pct}%` }),
@@ -2861,18 +3045,18 @@
           ]),
           el('div', { className: 'stat-tile' }, [
             el('span', { className: 'stat-num', text: `${clearedCount}/${sp.items.length}` }),
-            el('span', { className: 'stat-lbl', text: 'Cards cleared' })
+            el('span', { className: 'stat-lbl', text: 'Words cleared' })
           ]),
           el('div', { className: 'stat-tile' }, [
             el('span', { className: 'stat-num', text: String(returnSoon) }),
-            el('span', { className: 'stat-lbl', text: 'Returning < 24h' })
+            el('span', { className: 'stat-lbl', text: 'Returning soon' })
           ])
         ]),
-        el('p', { className: 'science-tip', text: 'Spaced recall builds 2× stronger 1-week retention than cramming.' })
+        el('p', { className: 'science-tip', text: 'Short spaced sessions build far stronger long-term memory than cramming.' })
       ];
 
       if (missedItems.length > 0) {
-        children.push(el('h3', { className: 'setting-heading', text: 'Missed or hinted words' }));
+        children.push(el('h3', { className: 'setting-heading', text: 'Words to keep practicing' }));
         children.push(el('ul', { className: 'missed-list' }, missedItems.map(it =>
           el('li', { className: 'missed-row' }, [
             el('div', { className: 'missed-info' }, [
@@ -2880,8 +3064,8 @@
               el('p', { className: 'missed-def', text: getDef(it.word) || '' })
             ]),
             el('div', { className: 'meta-line' }, [
-              createAudioBtn('1.0×', () => speakWord(it.word, false), true, `Play ${it.word} at normal speed`),
-              createAudioBtn(`${appState.prefs.slowRate.toFixed(2)}×`, () => speakWord(it.word, true), true, `Play ${it.word} at slow speed`)
+              createAudioBtn('Listen', () => speakWord(it.word, false), true, `Play ${it.word} at normal speed`, true),
+              createAudioBtn('Slow', () => speakWord(it.word, true), true, `Play ${it.word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
             ])
           ])
         )));
@@ -2889,11 +3073,11 @@
 
       children.push(el('div', { className: 'cta-row' }, [
         el('button', { type: 'button', className: 'btn btn-primary', text: 'Start Next 10-Word Sprint', onClick: startNewSprint }),
-        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Review Due Deck', onClick: () => { setFilter('due'); setMode('flashcard'); } }),
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Review Due Cards', onClick: () => { setFilter('due'); setMode('flashcard'); } }),
         el('button', { type: 'button', className: 'btn btn-ghost', text: 'Return to Cards', onClick: () => setMode('flashcard') })
       ]));
 
-      mount.replaceChildren(el('div', { className: 'debrief-card' }, children));
+      mount.replaceChildren(el('div', { className: 'summary-card' }, children));
       return;
     }
 
@@ -2902,24 +3086,24 @@
     const meta = getMeta(word);
     const card = getCard(word);
     const slotLabel = item.firstAttemptDone
-      ? `Intra-sprint retry ${item.retries}/2 (non-graduating)`
+      ? `Quick retry ${item.retries}/2 (practice round)`
       : `Cleared ${clearedCount} / ${sp.items.length}`;
 
     const header = el('div', { className: 'sprint-header' }, [
       el('div', { className: 'stage-meta' }, [
         el('span', { className: 'meta-counter', text: slotLabel }),
-        el('span', { className: 'meta-hint', text: item.phase === 'briefing' ? 'Briefing Preview' : (item.phase === 'flashcard' ? 'Unprompted Recall' : 'Active Cloze') })
+        el('span', { className: 'meta-hint', text: item.phase === 'preview' ? 'Word Preview' : (item.phase === 'flashcard' ? 'Memory Recall' : 'Context Quiz') })
       ]),
       pips
     ]);
 
     let bodyNode;
-    if (item.phase === 'briefing') {
+    if (item.phase === 'preview') {
       const fig = createSafeImageFigure(word, meta, {
         mode: 'back',
         revealAlt: true,
         showCaption: true,
-        idSuffix: 'sprint-briefing',
+        idSuffix: 'sprint-preview',
         expandLegacy: sp.currentLegacyExpanded,
         onToggleLegacy: () => {
           sp.currentLegacyExpanded = !sp.currentLegacyExpanded;
@@ -2933,28 +3117,32 @@
             meta.ipa ? el('span', { className: 'ipa-text', text: meta.ipa }) : null,
             createToneBadge(meta.tone)
           ]),
-          el('span', { className: 'srs-badge', text: 'Briefing · New' })
+          el('span', { className: 'srs-badge', text: 'New Word' })
         ]),
         el('h2', { className: 'headword-md', text: word }),
         el('div', { className: 'meta-line' }, [
-          createAudioBtn('1.0× Listen', () => speakWord(word, false), true, `Play ${word} at normal speed`),
-          createAudioBtn(`${appState.prefs.slowRate.toFixed(2)}× Slow`, () => speakWord(word, true), true, `Play ${word} at slow speed`)
+          createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${word} at normal speed (1.0×)`, true),
+          createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
         ]),
         el('p', { className: 'definition-text', text: getDef(word) || 'Definition unavailable.' })
       ];
       if (meta.collocation) {
         bChildren.push(el('div', { className: 'meta-line' }, [
-          el('span', { className: 'field-label', text: 'Collocation' }),
+          el('span', { className: 'field-label', text: 'Common phrase' }),
           el('span', { className: 'colloc-chip', text: meta.collocation })
         ]));
       }
-      if (meta.vi && appState.prefs.viMode !== 'off') {
-        bChildren.push(el('div', { className: 'vi-box' }, [
-          el('span', { className: 'field-label', lang: 'vi', text: 'Tiếng Việt' }),
-          el('p', { className: 'vi-gloss', lang: 'vi', text: meta.vi }),
-          meta.vi_tip ? el('p', { className: 'vi-tip', lang: 'vi', text: meta.vi_tip }) : null
-        ]));
-      }
+      const viPreview = createViSection(word, meta, card, {
+        isRevealed: true,
+        isOpen: sp.currentViOpen,
+        idSuffix: 'sprint-preview',
+        onToggle: () => {
+          sp.currentViOpen = !sp.currentViOpen;
+          renderSprint();
+        }
+      });
+      if (viPreview) bChildren.push(viPreview);
+
       bChildren.push(el('button', {
         type: 'button',
         className: 'btn btn-primary btn-full',
@@ -3044,11 +3232,11 @@
           renderSprint();
         },
         onRevealVi: () => {
-          if (sp.clozeAnswered || !meta.vi) return;
+          if (sp.clozeAnswered || !isViThemeActive() || appState.prefs.viMode === 'off' || !meta.vi) return;
           sp.clozeHintLevel = 2;
           sp.currentHintUsed = true;
           sp.currentViOpen = true;
-          announce('Vietnamese gloss revealed. Maximum grade capped at Hard.');
+          announce('Vietnamese hint revealed. Maximum grade capped at Hard.');
           renderSprint();
         },
         onToggleFeedbackVi: () => {
@@ -3063,7 +3251,209 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 18. Chrome, Theme, Search, Settings Modal & Backup                 *
+   * 17B. Mode 4: About / Guide Page                                    *
+   * ------------------------------------------------------------------ */
+
+  function makeShortcutRow(keys, desc) {
+    const dtChildren = [];
+    for (let i = 0; i < keys.length; i++) {
+      const part = keys[i];
+      if (part.kbd) dtChildren.push(el('kbd', { text: part.kbd }));
+      else dtChildren.push(document.createTextNode(part.text));
+    }
+    return [el('dt', null, dtChildren), el('dd', { text: desc })];
+  }
+
+  function renderAbout() {
+    const mount = document.getElementById('aboutMount');
+    if (!mount) return;
+
+    const counts = computeFilterCounts();
+    const { streak, restDaysLeft, activeToday } = computeStreak(appState.streak.activeDates);
+    const todayLog = hasOwn(appState.streak.dailyLog, localDateKey())
+      ? appState.streak.dailyLog[localDateKey()]
+      : { reviews: 0, sprints: 0 };
+
+    let reviewedCount = 0;
+    for (let i = 0; i < dataset.words.length; i++) {
+      if (getCard(dataset.words[i]).reps > 0) reviewedCount += 1;
+    }
+
+    const activeTheme = appState.prefs.culturalTheme;
+
+    const modesCard = el('section', { className: 'about-card' }, [
+      el('h2', { className: 'panel-title', text: 'How vocabcards works' }),
+      el('p', {
+        className: 'about-lead',
+        text: `A calm, focused trainer for ${counts.all.toLocaleString()} advanced English words (C1/C2, GRE, and IELTS) — built around active recall, relatable everyday examples, and guilt-free daily study.`
+      }),
+      el('div', { className: 'about-modes-grid' }, [
+        el('div', { className: 'about-mode-card' }, [
+          el('div', null, [
+            el('h3', { className: 'about-mode-title', text: 'Cards' }),
+            el('p', {
+              className: 'about-mode-desc',
+              text: 'Flip cards at your own pace, listen at normal or slow speed, use an optional hint, and rate your recall (Again, Hard, Good, Easy).'
+            })
+          ]),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm',
+            text: 'Open Cards →',
+            onClick: () => setMode('flashcard')
+          })
+        ]),
+        el('div', { className: 'about-mode-card' }, [
+          el('div', null, [
+            el('h3', { className: 'about-mode-title', text: 'Context Quiz' }),
+            el('p', {
+              className: 'about-mode-desc',
+              text: 'Pick the right word for a real sentence from 4 close choices. Comparing similar meanings builds sharper precision than passive reading.'
+            })
+          ]),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm',
+            text: 'Try Context Quiz →',
+            onClick: () => setMode('cloze')
+          })
+        ]),
+        el('div', { className: 'about-mode-card' }, [
+          el('div', null, [
+            el('h3', { className: 'about-mode-title', text: '10-Word Sprint' }),
+            el('p', {
+              className: 'about-mode-desc',
+              text: 'A focused ~3-minute session mixing due reviews with spaced-apart new words so look-alikes don’t blur together. Missed words return until they stick.'
+            })
+          ]),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: 'Start 10-Word Sprint →',
+            onClick: () => setMode('sprint')
+          })
+        ])
+      ])
+    ]);
+
+    const languageCard = el('section', { className: 'about-card' }, [
+      el('h2', { className: 'about-section-title', text: 'Vietnamese Support & Cultural Themes' }),
+      el('p', {
+        className: 'about-body',
+        text: 'Each word separates relatable English usage from native-language meaning so your brain strengthens English recall first:'
+      }),
+      el('ul', { className: 'about-list' }, [
+        el('li', null, [
+          el('strong', { text: 'Everyday Vietnam Examples: ' }),
+          document.createTextNode('Written in natural English using familiar modern settings (offices, cafés, transit, universities) — paired alongside a Global Example.')
+        ]),
+        el('li', null, [
+          el('strong', { text: 'Tiếng Việt & Từ Hán-Việt Meaning Box: ' }),
+          document.createTextNode('Provides the Vietnamese meaning and Sino-Vietnamese register bridge where helpful. Hidden on the card back until you tap "Show Vietnamese meaning" (or press V) by default, and switchable to Always show or Hide anytime.')
+        ]),
+        el('li', null, [
+          el('strong', { text: 'Upcoming Language Theme Packs: ' }),
+          document.createTextNode('Switch between Vietnamese and English only (Global) in Settings. The same cultural theme system is designed to welcome Hindi and Chinese theme packs next, tailoring example contexts, meaning bridges, and themed illustrations.')
+        ])
+      ]),
+      el('div', { className: 'about-theme-pills', 'aria-label': 'Cultural theme availability' }, [
+        el('span', { className: 'about-theme-pill' + (activeTheme === 'vi' ? ' is-active' : ''), text: activeTheme === 'vi' ? 'Vietnamese · Active' : 'Vietnamese · Available' }),
+        el('span', { className: 'about-theme-pill' + (activeTheme === 'global' ? ' is-active' : ''), text: activeTheme === 'global' ? 'English only (Global) · Active' : 'English only (Global) · Available' }),
+        el('span', { className: 'about-theme-pill', text: 'Hindi · Coming soon' }),
+        el('span', { className: 'about-theme-pill', text: 'Chinese · Coming soon' })
+      ]),
+      el('div', { className: 'cta-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          text: 'Open Theme Settings',
+          onClick: openSettingsModal
+        })
+      ])
+    ]);
+
+    const progressCard = el('section', { className: 'about-card', id: 'aboutProgress' }, [
+      el('h2', { className: 'about-section-title', text: 'Memory Scheduling & Guilt-Free Streaks' }),
+      el('div', { className: 'stats-row' }, [
+        el('div', { className: 'stat-tile' }, [
+          el('span', { className: 'stat-num', text: streak > 0 ? `🔥 ${streak}d` : '0d' }),
+          el('span', { className: 'stat-lbl', text: activeToday ? 'Streak · Done today' : 'Current streak' })
+        ]),
+        el('div', { className: 'stat-tile' }, [
+          el('span', { className: 'stat-num', text: `${restDaysLeft} / 2` }),
+          el('span', { className: 'stat-lbl', text: 'Rest days left (7d)' })
+        ]),
+        el('div', { className: 'stat-tile' }, [
+          el('span', { className: 'stat-num', text: `${counts.mastered} / ${reviewedCount}` }),
+          el('span', { className: 'stat-lbl', text: 'Mastered / Reviewed' })
+        ])
+      ]),
+      el('p', {
+        className: 'setting-desc',
+        text: `Today so far: ${todayLog.reviews} review${todayLog.reviews === 1 ? '' : 's'} · ${todayLog.sprints} sprint${todayLog.sprints === 1 ? '' : 's'}.`
+      }),
+      el('ul', { className: 'about-list' }, [
+        el('li', null, [
+          el('strong', { text: 'Adaptive spacing (Again / Hard / Good / Easy): ' }),
+          document.createTextNode('Missed words come back quickly (10 minutes); tricky words return tomorrow; words you recall cleanly stretch out to days, weeks, and months right before you would naturally forget them.')
+        ]),
+        el('li', null, [
+          el('strong', { text: 'Honest hints: ' }),
+          document.createTextNode('Opening a hint helps you learn, and automatically caps that card’s grade at Hard so the scheduler gives it extra reinforcement.')
+        ]),
+        el('li', null, [
+          el('strong', { text: 'Guilt-free streaks: ' }),
+          document.createTextNode('Complete 1 Sprint or 15 card reviews in a day to extend your streak. Every rolling 7-day week includes 2 built-in rest days — no hearts, no lives, and no countdown timers.')
+        ])
+      ])
+    ]);
+
+    const shortcutItems = [
+      ...makeShortcutRow([{ kbd: 'Space' }], 'Flip card / Continue after answer'),
+      ...makeShortcutRow([{ kbd: '←' }, { text: ' ' }, { kbd: '→' }], 'Previous / Next card'),
+      ...makeShortcutRow([{ kbd: '1' }, { text: '–' }, { kbd: '4' }], 'Grade card / Pick Context Quiz choice'),
+      ...makeShortcutRow([{ kbd: 'H' }], 'Toggle hint (caps grade at Hard)'),
+      ...makeShortcutRow([{ kbd: 'V' }], 'Show or hide Vietnamese meaning on card back'),
+      ...makeShortcutRow([{ kbd: 'Shift' }, { text: '+' }, { kbd: 'V' }], 'Show Vietnamese hint in Context Quiz (caps at Hard)'),
+      ...makeShortcutRow([{ kbd: 'S' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'S' }], 'Listen to word (normal / slow)'),
+      ...makeShortcutRow([{ kbd: 'A' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'A' }], 'Listen to example sentence (normal / slow)'),
+      ...makeShortcutRow([{ kbd: '/' }], 'Search vocabulary from anywhere'),
+      ...makeShortcutRow([{ kbd: 'Esc' }], 'Close settings, clear search, or hide hint')
+    ];
+
+    const artAndShortcutsCard = el('section', { className: 'about-card' }, [
+      el('h2', { className: 'about-section-title', text: 'Artwork & Keyboard Shortcuts' }),
+      el('p', {
+        className: 'about-body',
+        text: `${counts.illustrated} of ${counts.all.toLocaleString()} cards currently feature newly upgraded, text-free 16:9 editorial illustrations (filterable anytime under Deck options → New Art). Older archive illustrations are automatically cropped or hidden before you reveal an answer so they never spoil a word.`
+      }),
+      el('hr', { className: 'about-divider' }),
+      el('h3', { className: 'setting-heading', text: 'Keyboard Shortcuts' }),
+      el('dl', { className: 'shortcut-grid' }, shortcutItems)
+    ]);
+
+    mount.replaceChildren(el('div', { className: 'about-stack' }, [
+      modesCard,
+      languageCard,
+      progressCard,
+      artAndShortcutsCard
+    ]));
+  }
+
+  function openAboutProgress() {
+    setMode('about');
+    requestAnimationFrame(() => {
+      const target = document.getElementById('aboutProgress');
+      if (target && typeof target.scrollIntoView === 'function') {
+        const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 18. Chrome, Theme, Search, Deck Options, Settings & Backup         *
    * ------------------------------------------------------------------ */
 
   function applyTheme() {
@@ -3081,22 +3471,74 @@
     }
   }
 
-  function updateViToggleUI() {
-    const btn = document.getElementById('viModeBtn');
-    if (!btn) return;
-    const m = appState.prefs.viMode;
-    btn.dataset.vi = m;
-    btn.textContent = m === 'on' ? 'VI: On' : (m === 'off' ? 'VI: Off' : 'VI: Tap');
-    btn.setAttribute('aria-label', `Vietnamese bridge mode: ${m}. Click to cycle`);
-  }
-
   function updateStreakUI() {
     const pill = document.getElementById('streakPill');
     const txt = document.getElementById('streakText');
     if (!pill || !txt) return;
     const { streak, restDaysLeft, activeToday } = computeStreak(appState.streak.activeDates);
+    if (streak <= 0) {
+      pill.hidden = true;
+      return;
+    }
+    pill.hidden = false;
     pill.dataset.active = String(activeToday);
-    txt.textContent = `${streak}-day · ${restDaysLeft} rest left`;
+    txt.textContent = `${streak}d`;
+    pill.setAttribute(
+      'aria-label',
+      `${streak}-day study streak, ${restDaysLeft} rest day${restDaysLeft === 1 ? '' : 's'} left this week. Open scheduling guide.`
+    );
+  }
+
+  function toggleDeckOptions(forceState) {
+    const tray = document.getElementById('deckOptionsTray');
+    const btn = document.getElementById('deckOptionsBtn');
+    if (!tray || !btn) return;
+    const next = typeof forceState === 'boolean' ? forceState : tray.hidden;
+    appState.deckOptionsOpen = next;
+    tray.hidden = !next;
+    btn.setAttribute('aria-expanded', String(next));
+  }
+
+  function openQuickSearch() {
+    const toolbar = document.getElementById('deckToolbar');
+    const input = document.getElementById('searchInput');
+    const btn = document.getElementById('searchToggleBtn');
+    if (!toolbar || !input) return;
+    const mode = appState.prefs.studyMode;
+    if (mode === 'sprint' || mode === 'about') {
+      appState.searchOverlayOpen = true;
+      toolbar.hidden = false;
+      toolbar.classList.add('is-search-only');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    }
+    input.focus();
+    input.select();
+  }
+
+  function closeQuickSearch() {
+    const toolbar = document.getElementById('deckToolbar');
+    const btn = document.getElementById('searchToggleBtn');
+    appState.searchOverlayOpen = false;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    if (toolbar) {
+      toolbar.classList.remove('is-search-only');
+      const mode = appState.prefs.studyMode;
+      toolbar.hidden = (mode === 'sprint' || mode === 'about');
+    }
+  }
+
+  function toggleQuickSearch() {
+    if (appState.searchOverlayOpen) {
+      const input = document.getElementById('searchInput');
+      if (input) {
+        input.value = '';
+        input.blur();
+      }
+      hideSearchResults();
+      closeQuickSearch();
+      return;
+    }
+    openQuickSearch();
   }
 
   function updateFilterCounts() {
@@ -3117,11 +3559,26 @@
     });
     const orderBtn = document.getElementById('orderToggleBtn');
     if (orderBtn) {
-      orderBtn.textContent = appState.prefs.orderMode === 'smart' ? 'Order: Smart' : 'Order: A→Z';
+      orderBtn.textContent = appState.prefs.orderMode === 'smart'
+        ? 'Word order: Mixed (avoids look-alikes)'
+        : 'Word order: A–Z';
+    }
+    const optBtn = document.getElementById('deckOptionsBtn');
+    const optLbl = document.getElementById('deckOptionsLabel');
+    if (optBtn && optLbl) {
+      const isNewArt = appState.prefs.activeFilter === 'illustrated';
+      optBtn.dataset.hasActive = String(isNewArt);
+      optLbl.textContent = isNewArt ? 'Deck options · New Art' : 'Deck options';
     }
     const sub = document.getElementById('deckSubtitle');
     if (sub) {
-      sub.textContent = `Field Manual · ${dataset.words.length.toLocaleString()} entries`;
+      sub.textContent = `${dataset.words.length.toLocaleString()} advanced English words`;
+    }
+    const searchLbl = document.getElementById('searchInputLabel');
+    if (searchLbl) {
+      searchLbl.textContent = isViThemeActive()
+        ? 'Search vocabulary, definitions, synonyms, or Vietnamese'
+        : 'Search vocabulary, definitions, or synonyms';
     }
   }
 
@@ -3141,7 +3598,8 @@
     const tabs = [
       { id: 'tabFlashcard', panel: 'panelFlashcard', mode: 'flashcard' },
       { id: 'tabCloze', panel: 'panelCloze', mode: 'cloze' },
-      { id: 'tabSprint', panel: 'panelSprint', mode: 'sprint' }
+      { id: 'tabSprint', panel: 'panelSprint', mode: 'sprint' },
+      { id: 'tabAbout', panel: 'panelAbout', mode: 'about' }
     ];
     for (let i = 0; i < tabs.length; i++) {
       const t = document.getElementById(tabs[i].id);
@@ -3154,8 +3612,18 @@
       if (p) p.hidden = !active;
     }
 
+    closeQuickSearch();
+    toggleDeckOptions(false);
+
+    const isDeckless = (mode === 'sprint' || mode === 'about');
     const toolbar = document.getElementById('deckToolbar');
-    if (toolbar) toolbar.hidden = (mode === 'sprint');
+    if (toolbar) toolbar.hidden = isDeckless;
+
+    const searchBtn = document.getElementById('searchToggleBtn');
+    if (searchBtn) searchBtn.hidden = !isDeckless;
+
+    const rail = document.getElementById('progressRail');
+    if (rail) rail.hidden = (mode === 'about');
 
     renderActiveMode();
   }
@@ -3182,6 +3650,7 @@
   function renderActiveMode() {
     if (appState.prefs.studyMode === 'flashcard') renderFlashcard();
     else if (appState.prefs.studyMode === 'cloze') renderCloze();
+    else if (appState.prefs.studyMode === 'about') renderAbout();
     else renderSprint();
   }
 
@@ -3209,13 +3678,13 @@
     const banners = [];
     if (appState.readOnlyProtection) {
       banners.push(el('div', { className: 'notice-banner' }, [
-        el('span', { text: `Read-only protection: stored progress uses newer schema v${appState.srs.schemaVersion}. Nothing will be overwritten.` }),
+        el('span', { text: `Read-only protection: saved progress uses a newer save format (v${appState.srs.schemaVersion}). Nothing will be overwritten.` }),
         el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Open Backup', onClick: openSettingsModal })
       ]));
     }
     if (appState.corruptBackupNotice) {
       banners.push(el('div', { className: 'notice-banner' }, [
-        el('span', { text: 'Stored SRS data was unreadable. A raw backup was saved locally and progress was restored from known words.' }),
+        el('span', { text: 'Saved study progress was unreadable. A raw backup was saved locally and progress was restored from known words.' }),
         el('button', {
           type: 'button',
           className: 'btn btn-secondary btn-sm',
@@ -3277,6 +3746,7 @@
 
   function jumpToWord(word) {
     hideSearchResults();
+    closeQuickSearch();
     const input = document.getElementById('searchInput');
     if (input) input.value = '';
     if (!appState.queue.includes(word)) {
@@ -3300,6 +3770,7 @@
   function syncSettingsControls() {
     const setVal = (id, val) => { const n = document.getElementById(id); if (n) n.value = String(val); };
     const setChk = (id, val) => { const n = document.getElementById(id); if (n) n.checked = Boolean(val); };
+    setVal('prefCulturalTheme', appState.prefs.culturalTheme);
     setVal('prefTheme', appState.prefs.theme);
     setVal('prefViMode', appState.prefs.viMode);
     setVal('prefOrder', appState.prefs.orderMode);
@@ -3308,6 +3779,18 @@
     setChk('prefQuizAutoTts', appState.prefs.quizAutoTts);
     setChk('prefCropBackLegacy', appState.prefs.cropBackLegacy);
     setChk('prefLegacyClozeCrop', appState.prefs.showLegacyClozeCrop);
+
+    const viRow = document.getElementById('prefViModeRow');
+    const viSelect = document.getElementById('prefViMode');
+    const viDesc = document.getElementById('prefViModeDesc');
+    const viActive = isViThemeActive();
+    if (viRow) viRow.classList.toggle('is-disabled', !viActive);
+    if (viSelect) viSelect.disabled = !viActive;
+    if (viDesc) {
+      viDesc.textContent = viActive
+        ? 'Always hidden on the card front so your brain tries English recall first.'
+        : 'Switch Cultural Theme to Vietnamese above to show Vietnamese meanings.';
+    }
 
     const stats = document.getElementById('storageStatsText');
     if (stats) {
@@ -3431,7 +3914,6 @@
       savePrefs();
       saveStreak();
       applyTheme();
-      updateViToggleUI();
       updateStreakUI();
       rebuildQueue(true);
       updateFilterCounts();
@@ -3448,7 +3930,7 @@
     if (!appState.resetArmed) {
       appState.resetArmed = true;
       if (btn) btn.textContent = 'Confirm Reset';
-      setBackupMessage('Click "Confirm Reset" within 5 seconds to erase all local SRS progress.', true);
+      setBackupMessage('Click "Confirm Reset" within 5 seconds to erase all local study progress.', true);
       appState.resetTimer = setTimeout(() => {
         appState.resetArmed = false;
         if (btn) btn.textContent = 'Reset Progress';
@@ -3497,7 +3979,7 @@
     // Handle modal focus trap first
     handleModalFocusTrap(e);
 
-    // Esc precedence: (1) close modal -> (2) clear/blur search -> (3) collapse open hint
+    // Esc precedence: (1) close modal -> (2) clear/blur search -> (3) close deck options -> (4) collapse open hint
     if (e.key === 'Escape') {
       const modal = document.getElementById('settingsModal');
       if (modal && !modal.hidden) {
@@ -3507,13 +3989,19 @@
       }
       const input = document.getElementById('searchInput');
       const results = document.getElementById('searchResults');
-      if ((results && !results.hidden) || (input && document.activeElement === input)) {
+      if ((results && !results.hidden) || (input && document.activeElement === input) || appState.searchOverlayOpen) {
         e.preventDefault();
         if (input) {
           input.value = '';
           input.blur();
         }
         hideSearchResults();
+        closeQuickSearch();
+        return;
+      }
+      if (appState.deckOptionsOpen) {
+        e.preventDefault();
+        toggleDeckOptions(false);
         return;
       }
       if (appState.prefs.studyMode === 'flashcard' && appState.hintOpen) {
@@ -3537,11 +4025,8 @@
     if (modal && !modal.hidden) return;
 
     if (e.key === '/') {
-      const input = document.getElementById('searchInput');
-      if (input) {
-        e.preventDefault();
-        input.focus();
-      }
+      e.preventDefault();
+      openQuickSearch();
       return;
     }
 
@@ -3564,7 +4049,7 @@
       } else if (low === 'h' && !appState.flipped) {
         e.preventDefault();
         toggleFlashcardHint();
-      } else if (low === 'v' && !e.shiftKey && appState.flipped && appState.prefs.viMode === 'tap') {
+      } else if (low === 'v' && !e.shiftKey && appState.flipped && isViThemeActive() && appState.prefs.viMode === 'tap') {
         e.preventDefault();
         appState.viRevealed = !appState.viRevealed;
         renderFlashcard();
@@ -3596,16 +4081,16 @@
         } else if (low === 'h') {
           e.preventDefault();
           triggerClozeHint();
-        } else if (low === 'v' && e.shiftKey) {
+        } else if (low === 'v' && e.shiftKey && isViThemeActive() && appState.prefs.viMode !== 'off') {
           e.preventDefault();
-          triggerClozeViEscape();
+          triggerClozeViHint();
         }
       } else {
         if (key === 'Enter' || key === ' ') {
           e.preventDefault();
           const ok = appState.clozeChosen === appState.clozeWord;
           confirmClozeGrade(!ok ? 1 : (appState.clozeHintUsed ? 2 : 3));
-        } else if (low === 'v' && !e.shiftKey && appState.prefs.viMode === 'tap') {
+        } else if (low === 'v' && !e.shiftKey && isViThemeActive() && appState.prefs.viMode === 'tap') {
           e.preventDefault();
           appState.clozeViShown = !appState.clozeViShown;
           renderCloze();
@@ -3651,12 +4136,12 @@
             sp.currentHintUsed = true;
             announce('Hint shown. Maximum grade capped at Hard.');
             renderSprint();
-          } else if (low === 'v' && e.shiftKey && getMeta(item.word).vi) {
+          } else if (low === 'v' && e.shiftKey && isViThemeActive() && appState.prefs.viMode !== 'off' && getMeta(item.word).vi) {
             e.preventDefault();
             sp.clozeHintLevel = 2;
             sp.currentHintUsed = true;
             sp.currentViOpen = true;
-            announce('Vietnamese gloss revealed. Maximum grade capped at Hard.');
+            announce('Vietnamese hint revealed. Maximum grade capped at Hard.');
             renderSprint();
           }
         } else {
@@ -3664,7 +4149,7 @@
             e.preventDefault();
             const ok = sp.clozeChosen === item.word;
             finishSprintStep(item, !ok ? 1 : (sp.currentHintUsed ? 2 : 3), 'cloze', sp.currentHintUsed);
-          } else if (low === 'v' && !e.shiftKey && appState.prefs.viMode === 'tap') {
+          } else if (low === 'v' && !e.shiftKey && isViThemeActive() && appState.prefs.viMode === 'tap') {
             e.preventDefault();
             sp.currentViOpen = !sp.currentViOpen;
             renderSprint();
@@ -3697,7 +4182,7 @@
             announce('Hint opened. Maximum grade capped at Hard.');
           }
           renderSprint();
-        } else if (low === 'v' && !e.shiftKey && sp.currentFlipped && appState.prefs.viMode === 'tap') {
+        } else if (low === 'v' && !e.shiftKey && sp.currentFlipped && isViThemeActive() && appState.prefs.viMode === 'tap') {
           e.preventDefault();
           sp.currentViOpen = !sp.currentViOpen;
           renderSprint();
@@ -3714,9 +4199,20 @@
           e.preventDefault();
           speakWord(item.word, e.shiftKey);
         }
-      } else if (item.phase === 'briefing' && low === 's') {
-        e.preventDefault();
-        speakWord(item.word, e.shiftKey);
+      } else if (item.phase === 'preview') {
+        if (key === 'Enter' || key === ' ') {
+          e.preventDefault();
+          item.phase = 'cloze';
+          prepareCurrentSprintStep();
+          renderSprint();
+        } else if (low === 's') {
+          e.preventDefault();
+          speakWord(item.word, e.shiftKey);
+        } else if (low === 'v' && !e.shiftKey && isViThemeActive() && appState.prefs.viMode === 'tap') {
+          e.preventDefault();
+          sp.currentViOpen = !sp.currentViOpen;
+          renderSprint();
+        }
       }
     }
   }
@@ -3726,14 +4222,9 @@
    * ------------------------------------------------------------------ */
 
   function wireEvents() {
-    document.getElementById('viModeBtn')?.addEventListener('click', () => {
-      const order = ['tap', 'on', 'off'];
-      const next = order[(order.indexOf(appState.prefs.viMode) + 1) % order.length];
-      appState.prefs.viMode = next;
-      savePrefs();
-      updateViToggleUI();
-      renderActiveMode();
-    });
+    document.getElementById('streakPill')?.addEventListener('click', openAboutProgress);
+    document.getElementById('searchToggleBtn')?.addEventListener('click', toggleQuickSearch);
+    document.getElementById('deckOptionsBtn')?.addEventListener('click', () => toggleDeckOptions());
 
     document.getElementById('themeToggleBtn')?.addEventListener('click', () => {
       const order = ['auto', 'light', 'dark'];
@@ -3751,11 +4242,15 @@
     document.querySelectorAll('.mode-tab').forEach(tab => {
       tab.addEventListener('click', () => setMode(tab.dataset.mode));
       tab.addEventListener('keydown', e => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
         const tabs = Array.from(document.querySelectorAll('.mode-tab'));
         const cur = tabs.indexOf(tab);
-        const nextIdx = (cur + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+        let nextIdx = cur;
+        if (e.key === 'ArrowRight') nextIdx = (cur + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (cur + tabs.length - 1) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
         tabs[nextIdx].focus();
         setMode(tabs[nextIdx].dataset.mode);
       });
@@ -3797,10 +4292,26 @@
 
     document.addEventListener('click', e => {
       const wrap = document.querySelector('.search-wrap');
-      if (wrap && !wrap.contains(e.target)) hideSearchResults();
+      const searchBtn = document.getElementById('searchToggleBtn');
+      if (wrap && !wrap.contains(e.target) && (!searchBtn || !searchBtn.contains(e.target))) {
+        hideSearchResults();
+        if (appState.searchOverlayOpen && (!searchInput || !searchInput.value.trim())) {
+          closeQuickSearch();
+        }
+      }
     });
 
     // Settings controls
+    document.getElementById('prefCulturalTheme')?.addEventListener('change', e => {
+      appState.prefs.culturalTheme = VALID_CULTURAL_THEMES.has(e.target.value) ? e.target.value : 'vi';
+      savePrefs();
+      syncSettingsControls();
+      updateFilterCounts();
+      if (appState.prefs.studyMode === 'cloze' && appState.clozeWord && !appState.clozeAnswered) {
+        prepareClozeQuestion(appState.clozeWord, false);
+      }
+      renderActiveMode();
+    });
     document.getElementById('prefTheme')?.addEventListener('change', e => {
       appState.prefs.theme = VALID_THEMES.has(e.target.value) ? e.target.value : 'auto';
       savePrefs();
@@ -3809,7 +4320,6 @@
     document.getElementById('prefViMode')?.addEventListener('change', e => {
       appState.prefs.viMode = VALID_VI_MODES.has(e.target.value) ? e.target.value : 'tap';
       savePrefs();
-      updateViToggleUI();
       renderActiveMode();
     });
     document.getElementById('prefOrder')?.addEventListener('change', e => {
@@ -3866,7 +4376,6 @@
         const curWord = appState.queue[appState.idx] || null;
         loadAllState();
         applyTheme();
-        updateViToggleUI();
         updateStreakUI();
         rebuildQueue(false, curWord);
         if (appState.prefs.studyMode === 'cloze' && (!appState.clozeWord || !appState.queue.includes(appState.clozeWord))) {
@@ -3888,7 +4397,6 @@
     buildFoldedIndex();
     rebuildQueue(true);
     applyTheme();
-    updateViToggleUI();
     updateStreakUI();
     updateFilterCounts();
     renderBanners();
@@ -3903,10 +4411,12 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       W, DECAY, FACTOR, MIN_S, MAX_S,
+      CULTURAL_THEMES,
       bindGlobalDataset,
       getMeta,
       getDef,
       getSentences,
+      resolveImageUrl,
       fnv1a32,
       mulberry32,
       foldVi,
