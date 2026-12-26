@@ -1333,6 +1333,8 @@
     clozeAnswered: false,
     clozeChosen: null,
     clozeDraft: '',
+    clozeDictationSpokenWord: null,
+    clozeAudioFailed: false,
     clozeHintLevel: 0,
     clozeHintUsed: false,
     clozeViShown: false,
@@ -2827,13 +2829,37 @@
     appState.clozeAnswered = false;
     appState.clozeChosen = null;
     appState.clozeDraft = '';
+    appState.clozeDictationSpokenWord = null;
+    appState.clozeAudioFailed = false;
     appState.clozeHintLevel = 0;
     appState.clozeHintUsed = false;
     appState.clozeViShown = false;
   }
 
+  function getQuizFormat() {
+    const v = document.getElementById('quizFormat')?.value;
+    return (v === 'type' || v === 'dictation') ? v : 'choose';
+  }
+
   function isTypedQuiz() {
-    return document.getElementById('quizFormat')?.value === 'type';
+    const fmt = getQuizFormat();
+    return fmt === 'type' || fmt === 'dictation';
+  }
+
+  function isDictationQuiz() {
+    return getQuizFormat() === 'dictation';
+  }
+
+  function setQuizFormat(nextFmt) {
+    const fmtEl = document.getElementById('quizFormat');
+    if (fmtEl && ['choose', 'type', 'dictation'].includes(nextFmt)) {
+      fmtEl.value = nextFmt;
+    }
+    stopSpeech();
+    appState.clozeDictationSpokenWord = null;
+    appState.clozeAudioFailed = false;
+    renderCloze();
+    if (isTypedQuiz()) document.getElementById('quizAnswer')?.focus();
   }
 
   function normalizeAnswer(value) {
@@ -2942,8 +2968,19 @@
     counter.textContent = `Context Quiz · ${appState.idx + 1} / ${total}`;
     updateProgressBar(appState.idx + 1, total);
 
+    const dictation = isDictationQuiz();
+    const onAudioFail = () => {
+      if (!appState.clozeAudioFailed) {
+        appState.clozeAudioFailed = true;
+        renderCloze();
+      }
+    };
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
       typed: isTypedQuiz(),
+      dictation,
+      audioFailed: appState.clozeAudioFailed,
+      onAudioFail,
+      onSwitchFormat: setQuizFormat,
       answered: appState.clozeAnswered,
       chosen: appState.clozeChosen,
       hintLevel: appState.clozeHintLevel,
@@ -2961,6 +2998,10 @@
     });
 
     mount.replaceChildren(node);
+    if (dictation && !appState.clozeAnswered && appState.speechAvailable && appState.clozeDictationSpokenWord !== word) {
+      appState.clozeDictationSpokenWord = word;
+      speakText(meta.ttsText || word, 1.0, onAudioFail);
+    }
   }
 
   function buildClozeNode(word, meta, card, options, promptObj, ctx) {
@@ -2968,19 +3009,23 @@
     const pack = getActiveLangPack(word);
     const article = el('article', { className: 'study-card is-entering' });
 
-    // Image only shown when cleanImg (or user explicitly opted into legacy cropped widescreens)
-    const imgFig = createSafeImageFigure(word, meta, {
-      mode: 'cloze',
-      revealAlt: ctx.answered,
-      showCaption: ctx.answered,
-      idSuffix
-    });
-    if (imgFig) article.appendChild(imgFig);
+    // Image only shown when cleanImg (hidden pre-answer in Listen & Type so audio leads recall)
+    if (!ctx.dictation || ctx.answered) {
+      const imgFig = createSafeImageFigure(word, meta, {
+        mode: 'cloze',
+        revealAlt: ctx.answered,
+        showCaption: ctx.answered,
+        idSuffix
+      });
+      if (imgFig) article.appendChild(imgFig);
+    }
 
     // Pre-response: POS badge ONLY (tone badge strictly hidden!)
     const badges = el('div', { className: 'meta-badges' });
     if (meta.pos) badges.appendChild(el('span', { className: 'pos-badge', text: meta.pos }));
-    if (promptObj && promptObj.kind === 'sentence') {
+    if (ctx.dictation && !ctx.answered) {
+      badges.appendChild(el('span', { className: 'srs-badge', text: 'Listen & Type' }));
+    } else if (promptObj && promptObj.kind === 'sentence') {
       badges.appendChild(el('span', {
         className: 'srs-badge',
         text: promptObj.sentIdx === 0 ? 'Global Example' : (pack.exampleLabel || 'Everyday Example')
@@ -2994,20 +3039,51 @@
       el('div', { className: 'card-topbar' }, [badges, createSrsBadge(card)])
     ];
 
-    const promptEl = el('p', { className: 'cloze-prompt-text' });
-    if (promptObj && promptObj.kind === 'sentence') {
-      if (ctx.answered) {
-        renderHighlightedText(promptEl, promptObj.rawSentence, findTargetRanges(promptObj.rawSentence, word, meta));
+    const dictationAudioUnavailable = Boolean(ctx.dictation && !ctx.answered && !appState.speechAvailable);
+    if (ctx.dictation && !ctx.answered) {
+      const slowRateStr = `${appState.prefs.slowRate.toFixed(2)}×`;
+      const stageChildren = [];
+      if (dictationAudioUnavailable) {
+        stageChildren.push(
+          el('p', { className: 'dictation-audio-status', role: 'status', text: 'Audio unavailable in this browser. Switch Answer to Choose or Type to continue.' }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: 'Switch to Choose',
+            onClick: () => ctx.onSwitchFormat && ctx.onSwitchFormat('choose')
+          })
+        );
       } else {
-        renderBlankedText(promptEl, promptObj.blanked);
+        stageChildren.push(
+          el('p', { className: 'dictation-cue', text: 'Listen carefully and type the English word you hear.' }),
+          el('div', { className: 'audio-row' }, [
+            createAudioBtn('Listen', () => speakText(meta.ttsText || word, 1.0, ctx.onAudioFail), false, 'Play word at normal speed (1.0×)', true),
+            createAudioBtn(`Slow (${slowRateStr})`, () => speakText(meta.ttsText || word, appState.prefs.slowRate, ctx.onAudioFail), false, `Play word slowly (${slowRateStr})`, false)
+          ])
+        );
+        if (ctx.audioFailed) {
+          stageChildren.push(
+            el('p', { className: 'dictation-audio-status', role: 'status', text: 'Audio unavailable. Check your English voice settings or switch Answer to Choose or Type.' })
+          );
+        }
       }
+      bodyChildren.push(el('div', { className: 'dictation-stage' }, stageChildren));
     } else {
-      promptEl.textContent = `Which word means: ${promptObj ? promptObj.defText : getDef(word)}`;
+      const promptEl = el('p', { className: 'cloze-prompt-text' });
+      if (promptObj && promptObj.kind === 'sentence') {
+        if (ctx.answered) {
+          renderHighlightedText(promptEl, promptObj.rawSentence, findTargetRanges(promptObj.rawSentence, word, meta));
+        } else {
+          renderBlankedText(promptEl, promptObj.blanked);
+        }
+      } else {
+        promptEl.textContent = `Which word means: ${promptObj ? promptObj.defText : getDef(word)}`;
+      }
+      bodyChildren.push(promptEl);
     }
-    bodyChildren.push(promptEl);
 
     // Low-leak progressive hints (pre-response only)
-    if (!ctx.answered) {
+    if (!ctx.answered && !dictationAudioUnavailable) {
       const hintBtns = [
         el('button', {
           type: 'button',
@@ -3053,20 +3129,23 @@
       }
     }
 
-    if (ctx.typed && !ctx.answered) {
+    if (ctx.typed && !ctx.answered && !dictationAudioUnavailable) {
       const input = el('input', {
         id: 'quizAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
-        autocapitalize: 'none', autocorrect: 'off', value: appState.clozeDraft,
+        autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done', value: appState.clozeDraft,
         onInput: e => { appState.clozeDraft = e.target.value; }
       });
       bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
         e.preventDefault();
         const trimmed = input.value.trim();
         if (normalizeAnswer(trimmed)) {
-          ctx.onPick(isAcceptedTypedAnswer(trimmed, word, meta) ? word : trimmed);
+          const matched = ctx.dictation
+            ? normalizeAnswer(trimmed) === normalizeAnswer(word)
+            : isAcceptedTypedAnswer(trimmed, word, meta);
+          ctx.onPick(matched ? word : trimmed);
         }
       } }, [
-        el('label', { for: input.id, text: 'Type the missing English word' }),
+        el('label', { for: input.id, text: ctx.dictation ? 'Type what you hear' : 'Type the missing English word' }),
         input,
         el('div', { className: 'hint-actions' }, [
           el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' }),
@@ -3122,6 +3201,9 @@
 
       if (ctx.typed && !isCorrect && ctx.chosen) {
         fbChildren.push(el('p', { className: 'typed-user-answer', text: 'You typed “' + ctx.chosen + '”' }));
+      }
+      if (ctx.dictation) {
+        fbChildren.push(el('p', { className: 'dictation-echo-cue', text: 'Listen and repeat the word aloud, then shadow the full sentence.' }));
       }
       if (!ctx.typed && !isCorrect && ctx.chosen) {
         const chosenMeta = getMeta(ctx.chosen);
@@ -3239,7 +3321,9 @@
     }
     renderCloze();
     if (isTypedQuiz() && !appState.deckComplete) {
-      document.getElementById('quizAnswer')?.focus();
+      requestAnimationFrame(() => {
+        document.getElementById('quizAnswer')?.focus();
+      });
     }
   }
 
@@ -3851,7 +3935,7 @@
             el('h3', { className: 'about-mode-title', text: 'Context Quiz' }),
             el('p', {
               className: 'about-mode-desc',
-              text: 'Pick the right word for a real sentence from 4 close choices. Comparing similar meanings builds sharper precision than passive reading.'
+              text: 'Practice real sentences by choosing from 4 close options, typing the missing word, or switching to Listen & Type for audio dictation and spoken repetition.'
             })
           ]),
           el('button', {
@@ -4959,150 +5043,9 @@
    * 20. Event Wiring, Cross-Tab Sync & Boot                            *
    * ------------------------------------------------------------------ */
 
-  // Practice rounds stay independent of scheduled reviews and card grades.
-  function startDictation(words = shuffleDeterministic(getFilteredWords(), Math.random).slice(0, 5)) {
-    const dialog = document.getElementById('practice');
-    const body = dialog?.querySelector('.practice-body');
-    const status = dialog?.querySelector('h2');
-    if (!dialog || !body || !status) return;
-    const misses = [];
-    let skipped = 0;
-    let index = 0;
-    const button = (text, onClick, primary = false) => el('button', {
-      type: 'button', className: primary ? 'btn btn-primary' : 'btn btn-secondary', text, onClick
-    });
-
-    function render() {
-      stopSpeech();
-      body.replaceChildren();
-      if (!words.length) {
-        status.textContent = 'No words in this filter';
-        body.append(el('p', { className: 'practice-note', text: 'Switch to All cards or another deck filter to practice dictation.' }));
-        return;
-      }
-      if (index === words.length) {
-        const scored = index - skipped;
-        status.textContent = 'Dictation · ' +
-          (scored ? (scored - misses.length) + ' / ' + scored + ' matched' : 'No attempts');
-        if (skipped) body.append(el('p', { className: 'practice-note', text: skipped + ' skipped without penalty' }));
-        body.append(el('p', { className: 'practice-note', text: 'Practice only · Card grades unchanged.' }));
-        const doneActions = [];
-        if (misses.length) doneActions.push(button('Retry missed words', () => startDictation(misses), true));
-        doneActions.push(button('New round', () => startDictation()));
-        body.append(el('div', { className: 'practice-actions' }, doneActions));
-        body.querySelector('button')?.focus();
-        return;
-      }
-      const word = words[index];
-      const meta = getMeta(word);
-      const pack = getActiveLangPack(word);
-      const [globalExample] = getSentences(word);
-      const example = (pack.themeId !== 'global' && pack.sentence) ? pack.sentence : globalExample;
-      status.textContent = 'Dictation · ' + (index + 1) + ' / ' + words.length;
-      const audioStatus = el('p', { role: 'status', className: 'practice-note', hidden: true });
-      function audioFailed() {
-        audioStatus.hidden = false;
-        audioStatus.textContent = 'Audio unavailable. Check your English voice settings or try Context Quiz.';
-      }
-      function play(text, rate = 1) {
-        audioStatus.hidden = true;
-        speakText(text, rate, audioFailed);
-      }
-      const audio = el('div', { className: 'practice-actions' }, [
-        button('Listen', () => play(meta.ttsText || word)),
-        button('Slow', () => play(meta.ttsText || word, appState.prefs.slowRate))
-      ]);
-      if (!appState.speechAvailable) {
-        audioFailed();
-        body.append(audioStatus, button('Open Context Quiz', () => {
-          dialog.close();
-          setMode('cloze');
-        }, true));
-        return;
-      }
-      body.append(audio, audioStatus);
-
-      const input = el('input', {
-        id: 'practiceAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
-        autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done'
-      });
-      const check = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' });
-      const actions = el('div', { className: 'practice-actions' }, [
-        check, button('Skip', () => {
-          skipped++;
-          index++;
-          render();
-        }), button('Show answer', () => reveal(false))
-      ]);
-      const form = el('form', { className: 'typed-answer', onSubmit: event => {
-        event.preventDefault();
-        const trimmed = input.value.trim();
-        if (normalizeAnswer(trimmed)) {
-          reveal(normalizeAnswer(trimmed) === normalizeAnswer(word));
-        }
-      } }, [el('label', { for: input.id, text: 'Type what you hear' }), input, actions]);
-      body.append(form);
-      input.focus();
-      play(meta.ttsText || word);
-
-      function reveal(match) {
-        stopSpeech();
-        if (!match) misses.push(word);
-        const next = button(index + 1 === words.length ? 'See results' : 'Next', () => {
-          index++;
-          render();
-        }, true);
-        const feedback = el('div', { role: 'status' });
-        form.replaceWith(feedback);
-        const headChildren = [document.createTextNode(word)];
-        if (meta.ipa) {
-          headChildren.push(document.createTextNode(' '), el('span', { className: 'practice-ipa', text: meta.ipa }));
-        }
-        feedback.append(
-          el('p', { className: 'practice-verdict ' + (match ? 'is-ok' : 'is-bad'), text: match ? 'Matched!' : 'The target word was' }),
-          el('strong', { className: 'practice-word-head' }, headChildren)
-        );
-        if (meta.collocation) feedback.append(el('p', { className: 'practice-colloc', text: meta.collocation }));
-        if (input.value.trim() && !match) {
-          feedback.append(el('p', { className: 'typed-user-answer', text: 'You typed “' + input.value.trim() + '”' }));
-        }
-        if (pack.themeId !== 'global' && pack.hasPack && pack.gloss && appState.prefs.viMode !== 'off') {
-          feedback.append(el('p', { className: 'practice-gloss', lang: pack.langAttr, text: pack.gloss }));
-          if (pack.tip) {
-            feedback.append(el('p', { className: 'practice-tip', lang: pack.langAttr, text: pack.tip }));
-          }
-        }
-        body.append(
-          el('p', { className: 'practice-echo-cue', text: 'Listen and repeat the word aloud, then shadow the full sentence.' }),
-          audio,
-          audioStatus
-        );
-        if (example) {
-          body.append(
-            el('p', { className: 'practice-example', text: example }),
-            el('div', { className: 'practice-actions' }, [button('Play sentence', () => play(example))])
-          );
-        }
-        body.append(next);
-        next.focus();
-      }
-    }
-
-    if (!dialog.open) dialog.showModal();
-    render();
-  }
-
   function wireEvents() {
-    document.getElementById('dictationStart')?.addEventListener('click', () => startDictation());
-    const practiceDlg = document.getElementById('practice');
-    practiceDlg?.addEventListener('close', () => {
-      stopSpeech();
-      document.getElementById('dictationStart')?.focus();
-    });
-    practiceDlg?.addEventListener('keydown', e => e.stopPropagation());
-    document.getElementById('quizFormat')?.addEventListener('change', () => {
-      renderCloze();
-      document.getElementById('quizAnswer')?.focus();
+    document.getElementById('quizFormat')?.addEventListener('change', e => {
+      setQuizFormat(e.target.value);
     });
     document.getElementById('streakPill')?.addEventListener('click', openAboutProgress);
     document.getElementById('searchToggleBtn')?.addEventListener('click', toggleQuickSearch);
