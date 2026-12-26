@@ -31,12 +31,14 @@ PACKS_DIR = DATA_DIR / "packs"
 LEXICON_FILE = DATA_DIR / "lexicon.json"
 CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
 THEMES_FILE = DATA_DIR / "themes.json"
+WORDLISTS_FILE = DATA_DIR / "wordlists.json"
 IMAGES_DIR = ROOT / "images"
 THEMES_IMAGES_DIR = IMAGES_DIR / "themes"
 DEFS_JS = ROOT / "definitions.js"
 SENTS_JS = ROOT / "sentences.js"
 ENRICH_JS = ROOT / "enrichments.js"
 THEME_PACKS_JS = ROOT / "theme_packs.js"
+WORDLISTS_JS = ROOT / "wordlists.js"
 INDEX_HTML = ROOT / "index.html"
 STYLES_CSS = ROOT / "styles.css"
 APP_JS = ROOT / "app.js"
@@ -54,6 +56,22 @@ GZ_BUDGET_BYTES = 360_000
 REQUIRED_THEMES = ("vi", "hi", "zh", "global")
 THEME_PACK_LANGS = ("hi", "zh")
 VALID_THEME_STATUSES = {"active", "preview", "planned", "beta"}
+VALID_WORDLIST_EXAMS = {"GRE", "TOEFL", "IELTS", "Academic"}
+WORDLIST_REQUIRED_KEYS = (
+    "id",
+    "name",
+    "shortLabel",
+    "exam",
+    "description",
+    "sourceTitle",
+    "sourceAuthor",
+    "sourceUrl",
+    "totalInSource",
+    "methodologyNote",
+    "words",
+)
+WORDLIST_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+HTTPS_URL_RE = re.compile(r"^https://[^\s/]+(?:/[^\s]*)?$")
 VALID_POS = {"n.", "v.", "adj.", "adv.", "prep.", "phr.", "interj."}
 VALID_TONE = {"positive", "negative", "neutral"}
 BUILD_DERIVED_KEYS = {"cleanImg", "imgKind", "sceneCaption", "themeImgs"}
@@ -961,6 +979,224 @@ console.log(JSON.stringify({ ok: true, packSentencesChecked: cases.length }));
                 report.fail("theme-packs-blanker", f"Node theme-pack blanker crashed: {res.stderr.strip()}")
 
 
+def check_wordlists(words: list[str], report: Report) -> None:
+    """Validate data/wordlists.json and wordlists.js schema, URLs, membership, parity, and copy policy.
+
+    Skips gracefully before data/wordlists.json exists so early CI runs stay green;
+    enforces all schema, membership, parity, and copy-policy invariants once present.
+    """
+    if not WORDLISTS_FILE.exists():
+        if WORDLISTS_JS.exists():
+            js_wl = parse_strict_js_var(WORDLISTS_JS, "WORDLISTS", report, "wordlists")
+            if js_wl is not None and not isinstance(js_wl, list):
+                report.fail("wordlists", f"wordlists.js WORDLISTS must be an array, got {type(js_wl).__name__}")
+            js_text = WORDLISTS_JS.read_text(encoding="utf-8")
+            for m in CIA_BANNED_RE.finditer(js_text):
+                line_no = js_text.count("\n", 0, m.start()) + 1
+                report.fail("wordlists", f"wordlists.js:{line_no} contains banned '\\bCIA\\b' reference ({m.group(0)!r})")
+            report.warn("wordlists", "wordlists.js exists without data/wordlists.json")
+        return
+
+    raw_bytes = WORDLISTS_FILE.read_bytes()
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        report.fail("wordlists", "data/wordlists.json has UTF-8 BOM (must be no BOM)")
+    if b"\r\n" in raw_bytes:
+        report.fail("wordlists", "data/wordlists.json has CRLF line endings (must be LF)")
+
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        report.fail("wordlists", f"data/wordlists.json invalid UTF-8: {exc}")
+        return
+
+    for m in CIA_BANNED_RE.finditer(raw_text):
+        line_no = raw_text.count("\n", 0, m.start()) + 1
+        report.fail("wordlists", f"data/wordlists.json:{line_no} contains banned '\\bCIA\\b' reference ({m.group(0)!r})")
+
+    try:
+        raw = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        report.fail("wordlists", f"data/wordlists.json invalid JSON: {exc}")
+        return
+
+    if not isinstance(raw, list) or not raw:
+        report.fail("wordlists", f"data/wordlists.json must be a non-empty JSON array, got {type(raw).__name__}")
+        return
+
+    required_set = set(WORDLIST_REQUIRED_KEYS)
+    word_set = set(words)
+    word_pos = {w: idx for idx, w in enumerate(words)}
+    seen_ids: set[str] = set()
+    canonical_entries: list[dict[str, Any]] = []
+    schema_ok = True
+
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            report.fail("wordlists", f"data/wordlists.json[{idx}] must be an object, got {type(item).__name__}")
+            schema_ok = False
+            continue
+
+        item_ok = True
+        missing = [k for k in WORDLIST_REQUIRED_KEYS if k not in item]
+        extra = sorted(set(item.keys()) - required_set)
+        if missing:
+            report.fail("wordlists", f"data/wordlists.json[{idx}] missing required key(s): {missing}")
+            item_ok = False
+        if extra:
+            report.fail("wordlists", f"data/wordlists.json[{idx}] has unexpected key(s): {extra}")
+            item_ok = False
+
+        wl_id = item.get("id")
+        label = f"idx:{idx}"
+        if not isinstance(wl_id, str) or not wl_id.strip():
+            report.fail("wordlists", f"data/wordlists.json[{idx}] missing non-empty string 'id'")
+            item_ok = False
+            wl_id_clean = ""
+        else:
+            wl_id_clean = wl_id.strip()
+            label = wl_id_clean
+            if not unicodedata.is_normalized("NFC", wl_id_clean):
+                report.fail("wordlists", f"wordlist {label!r}: id not NFC normalized")
+                item_ok = False
+            if not WORDLIST_ID_RE.match(wl_id_clean):
+                report.fail("wordlists", f"wordlist {label!r}: invalid id slug format")
+                item_ok = False
+            if wl_id_clean in seen_ids:
+                report.fail("wordlists", f"data/wordlists.json contains duplicate wordlist id {wl_id_clean!r}")
+                item_ok = False
+            seen_ids.add(wl_id_clean)
+
+        exam = item.get("exam")
+        if not isinstance(exam, str) or exam not in VALID_WORDLIST_EXAMS:
+            report.fail("wordlists", f"wordlist {label!r}: exam must be one of {sorted(VALID_WORDLIST_EXAMS)}, got {exam!r}")
+            item_ok = False
+
+        str_fields: dict[str, str] = {}
+        for key in ("name", "shortLabel", "description", "sourceTitle", "sourceAuthor", "methodologyNote"):
+            val = item.get(key)
+            if not isinstance(val, str) or not val.strip():
+                report.fail("wordlists", f"wordlist {label!r}: {key!r} must be a non-empty string")
+                item_ok = False
+                str_fields[key] = ""
+            else:
+                cleaned_val = val.strip()
+                if not unicodedata.is_normalized("NFC", cleaned_val):
+                    report.fail("wordlists", f"wordlist {label!r}: {key!r} not NFC normalized")
+                    item_ok = False
+                str_fields[key] = cleaned_val
+
+        source_url = item.get("sourceUrl")
+        if not isinstance(source_url, str) or not source_url.strip():
+            report.fail("wordlists", f"wordlist {label!r}: missing non-empty 'sourceUrl'")
+            item_ok = False
+            source_url_clean = ""
+        else:
+            source_url_clean = source_url.strip()
+            if not HTTPS_URL_RE.match(source_url_clean):
+                report.fail("wordlists", f"wordlist {label!r}: sourceUrl must be a valid https:// URL (got {source_url_clean!r})")
+                item_ok = False
+
+        total_in_source = item.get("totalInSource")
+        if total_in_source is not None:
+            if not isinstance(total_in_source, int) or isinstance(total_in_source, bool) or total_in_source <= 0:
+                report.fail(
+                    "wordlists",
+                    f"wordlist {label!r}: totalInSource must be a positive integer or null (got {total_in_source!r})",
+                )
+                item_ok = False
+
+        raw_words = item.get("words")
+        wl_words: list[str] = []
+        if not isinstance(raw_words, list) or not raw_words:
+            report.fail("wordlists", f"wordlist {label!r}: words must be a non-empty array")
+            item_ok = False
+        else:
+            seen_words: set[str] = set()
+            unknown_words: list[str] = []
+            dup_words: list[str] = []
+            out_of_order = False
+            prev_pos = -1
+            for w_idx, w in enumerate(raw_words):
+                if not isinstance(w, str) or not w:
+                    report.fail("wordlists", f"wordlist {label!r}: words[{w_idx}] must be a non-empty string")
+                    item_ok = False
+                    continue
+                if not unicodedata.is_normalized("NFC", w):
+                    report.fail("wordlists", f"wordlist {label!r}: words[{w_idx}] not NFC normalized ({w!r})")
+                    item_ok = False
+                if w not in word_set:
+                    unknown_words.append(w)
+                    item_ok = False
+                    continue
+                if w in seen_words:
+                    dup_words.append(w)
+                    item_ok = False
+                    continue
+                seen_words.add(w)
+                wl_words.append(w)
+                cur_pos = word_pos[w]
+                if cur_pos < prev_pos:
+                    out_of_order = True
+                prev_pos = cur_pos
+            if unknown_words:
+                report.fail(
+                    "wordlists",
+                    f"wordlist {label!r}: {len(unknown_words)} word(s) not in words.txt: {unknown_words[:10]}",
+                )
+            if dup_words:
+                report.fail(
+                    "wordlists",
+                    f"wordlist {label!r}: {len(dup_words)} duplicate word(s): {dup_words[:10]}",
+                )
+            if out_of_order:
+                report.warn("wordlists", f"wordlist {label!r}: words[] is not in canonical words.txt order")
+
+        if item_ok:
+            canonical_entries.append(
+                {
+                    "id": wl_id_clean,
+                    "name": str_fields["name"],
+                    "shortLabel": str_fields["shortLabel"],
+                    "exam": exam,
+                    "description": str_fields["description"],
+                    "sourceTitle": str_fields["sourceTitle"],
+                    "sourceAuthor": str_fields["sourceAuthor"],
+                    "sourceUrl": source_url_clean,
+                    "totalInSource": total_in_source,
+                    "methodologyNote": str_fields["methodologyNote"],
+                    "words": wl_words,
+                }
+            )
+        else:
+            schema_ok = False
+
+    if not WORDLISTS_JS.exists():
+        report.fail("wordlists", "Missing wordlists.js (run python3 scripts/build_dataset.py)")
+        return
+
+    js_wordlists = parse_strict_js_var(WORDLISTS_JS, "WORDLISTS", report, "wordlists")
+    if js_wordlists is not None and not isinstance(js_wordlists, list):
+        report.fail("wordlists", f"wordlists.js WORDLISTS must be an array, got {type(js_wordlists).__name__}")
+
+    js_text = WORDLISTS_JS.read_text(encoding="utf-8")
+    for m in CIA_BANNED_RE.finditer(js_text):
+        line_no = js_text.count("\n", 0, m.start()) + 1
+        report.fail("wordlists", f"wordlists.js:{line_no} contains banned '\\bCIA\\b' reference ({m.group(0)!r})")
+
+    if schema_ok:
+        expected_bytes = (
+            f"const WORDLISTS = {json.dumps(canonical_entries, separators=(',', ':'), ensure_ascii=False)};\n"
+        ).encode("utf-8")
+        actual_bytes = WORDLISTS_JS.read_bytes()
+        if actual_bytes != expected_bytes:
+            report.fail(
+                "wordlists",
+                f"wordlists.js byte-for-byte drift vs data/wordlists.json "
+                f"(disk={len(actual_bytes)} B, expected={len(expected_bytes)} B); "
+                "run python3 scripts/build_dataset.py",
+            )
+
+
 def check_node_blanker(words: list[str], lexicon: list[dict[str, Any]], report: Report) -> None:
     if not shutil.which("node"):
         report.warn("node", "node binary not found; skipped Node.js blanker parity check")
@@ -1425,10 +1661,11 @@ def main() -> int:
             if unicode_find_all(s1, [wc_term]):
                 report.warn("cliche", f"{word} s_viet: review potential trope {wc_term!r}")
 
-    # 5. Images, imgKind parity, cultural theme registry, and live theme packs (hi/zh)
+    # 5. Images, imgKind parity, cultural theme registry, live theme packs (hi/zh), and exam wordlists
     check_images(words, js_enrich if isinstance(js_enrich, dict) else None, report)
     check_themes(report)
     check_theme_packs(words, lexicon, report)
+    check_wordlists(words, report)
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:

@@ -10,8 +10,9 @@ A zero-build, offline-friendly static web application for active recall and spac
   - **Hindi (`hi`, Preview · 50 cards)** — live 50-card starter pack with Devanagari (*हिन्दी*) glosses, *Tatsama* / Sanskrit-origin register tips, `Everyday India Example` sentences, and India-themed `800×450` editorial illustrations.
   - **Chinese (`zh`, Preview · 50 cards)** — live 50-card starter pack with Simplified Chinese (*中文*) glosses, *Chengyu* / formal compound register tips, `Everyday China Example` sentences, and China-themed `800×450` editorial illustrations.
   - **Global English (`global`, Active · 1,263 cards)** — English-only immersion with `Global Example` sentences and zero L1 scaffolding.
-- **Calmer editorial interface**: slim 2-bar layout featuring **`Cards`**, **`Context Quiz`**, **`10-Word Sprint`**, and a dedicated **`About`** guide page, plus a collapsible **Deck options** tray (`Word order`, `Shuffle`, artwork/pack filters) so the study card sits right at eye level.
-- **Zero-build static architecture** (`index.html`, `styles.css`, `app.js` + generated `definitions.js`, `sentences.js`, `enrichments.js`, `theme_packs.js`). Runs cleanly from GitHub Pages, `python3 -m http.server`, or `file://`.
+- **Curated Exam Wordlist Decks (GRE & TOEFL)** (`data/wordlists.json` → `wordlists.js`) — 5 verified exam subsets (**Barron's 333 GRE**, **Magoosh GRE**, **GregMat Vocab Mountain**, **Coxhead Academic Word List [AWL]**, and **TOEFL iBT Essential**) accessible from **Deck options ▾** and the **About** page to scope **Cards**, **Context Quiz**, and **10-Word Sprint**.
+- **Calmer editorial interface**: slim 2-bar layout featuring **`Cards`**, **`Context Quiz`**, **`10-Word Sprint`**, and a dedicated **`About`** guide page, plus a collapsible **Deck options** tray (`Exam / Wordlist Deck`, `Word order`, `Shuffle`, artwork/pack filters) so the study card sits right at eye level.
+- **Zero-build static architecture** (`index.html`, `styles.css`, `app.js` + generated `definitions.js`, `sentences.js`, `enrichments.js`, `theme_packs.js`, `wordlists.js`). Runs cleanly from GitHub Pages, `python3 -m http.server`, or `file://`.
 - **Published FSRS-6 default 21-parameter DSR scheduler** (`r = 0.90` target retention) persisted in `localStorage` with non-destructive v1 → v2 migration, `vocab_known` backward sync, cross-tab sync, and JSON export/import.
 - **Text-free `800×450` editorial illustrations** — built across incremental Vietnamese editorial illustration waves plus dedicated 50-card Hindi (`images/themes/hi/`) and Chinese (`images/themes/zh/`) cultural illustration packs. Build-time Pillow `imgKind` inspection verifies every WebP and safely suppresses or masks any un-upgraded legacy artwork.
 
@@ -63,6 +64,26 @@ When `hi` or `zh` is selected, the 50 themed starter cards are prioritized at th
 
 ---
 
+## Exam Wordlist Decks (GRE & TOEFL)
+
+Alongside the full 1,263-word lexicon, `vocabcards` provides **5 curated, source-attributed GRE and TOEFL exam decks** intersected directly against `words.txt` and compiled from [`data/wordlists.json`](data/wordlists.json) into `wordlists.js`:
+
+| Exam | Deck ID | Deck Name | Authoritative Source | Scope & Methodology |
+| :--- | :--- | :--- | :--- | :--- |
+| **GRE** | `barrons-gre-333` | **Barron's 333 High-Frequency GRE** | *Barron's GRE* (Sharon Weiner Green & Ira K. Wolf) — Barron's 333 High-Frequency Word List | Highest-yield GRE Verbal core; matched exact headwords and inflected forms in `words.txt`. |
+| **GRE** | `magoosh-gre` | **Magoosh GRE High-Frequency Core** | Magoosh GRE Vocabulary Flashcards & GRE Vocabulary Word List eBook | Magoosh Common & Basic high-frequency GRE core intersected against `words.txt`. |
+| **GRE** | `gregmat-gre` | **GregMat GRE Vocab Mountain** | GregMat GRE Vocab Mountain (32-group high-frequency GRE curriculum, ~960 words) | Canonical GregMat Vocab Mountain curriculum matched cleanly against `words.txt`. |
+| **TOEFL** | `toefl-awl` | **TOEFL Academic Core (Coxhead AWL)** | Averil Coxhead (2000), *A New Academic Word List*, *TESOL Quarterly* 34(2): 213–238 (Victoria University of Wellington) | Exact intersection of the official 570 Academic Word List (AWL) headwords and word families with `words.txt`. |
+| **TOEFL** | `toefl-ibt` | **TOEFL iBT Essential Academic** | *Barron's Essential Words for the TOEFL* (Steven J. Matthiesen), Magoosh TOEFL Vocabulary, aligned with ETS TOEFL iBT | High-utility B2–C1 academic reading, listening, and writing vocabulary (combining AWL overlap and verified TOEFL sources while excluding ultra-obscure GRE-only words). |
+
+### Studying with Exam Decks
+
+- **Switch decks cleanly:** Open **Deck options ▾ → Exam / Wordlist Deck** to pick any GRE or TOEFL deck (with exact live word counts), or browse full citations, methodology notes, and one-click **Study this deck →** buttons under **About → Exam Wordlists & Sources**.
+- **Consistent scoping across modes:** An active exam deck scopes **Cards** (queue & `All / Due / New / Mastered` counts), **Context Quiz** (question pool scoped to the deck while still drawing distractors from the full 1,263-word lexicon), and **10-Word Sprint**. A subtle removable deck chip (`×`) lets learners return to `All Words (1,263)` in one click.
+- **Deterministic static bundle:** `scripts/build_dataset.py` validates `data/wordlists.json` against `words.txt` (exact schema, `https://` source URLs, 0 duplicate IDs or words) and compiles it atomically into compact `wordlists.js` (`const WORDLISTS = [...];`).
+
+---
+
 ## Study Modes & About Page
 
 1. **`Cards` (Dual-Code Flashcards)** — headword, `POS`, stress-marked GA `IPA`, `Listen` (`1.0×`) and `Slow` (`0.75×`) speech synthesis (`S` / `Shift+S`), optional hint (`H`, caps post-flip grade at `Hard`), verified editorial illustration on card back, definition, collocation, synonyms, `Global Example` and active cultural example with `<mark class="hl">` highlighting and a single `Listen` button per sentence, inline native meaning toggle, and 4-button FSRS-6 grading (`1 Again`, `2 Hard`, `3 Good`, `4 Easy`) with plain-English status badges (`New`, `Learning`, `Due today`, `Next in 3d`, `Mastered`). Collapsible **Deck options** hold word ordering, shuffle, and artwork/theme-pack filters.
@@ -107,16 +128,16 @@ Then open `http://localhost:8000` in your browser. Opening `index.html` directly
 
 ## Data Pipeline & Tooling
 
-`data/lexicon.json` (ordered JSON array of 1,263 entries), `data/clean_images.json`, `data/themes.json`, and `data/packs/{hi,zh}.json` are the canonical sources of truth. Generated JS bundles (`definitions.js`, `sentences.js`, `enrichments.js`, `theme_packs.js`) are derived deterministically with Pillow image inspection and atomic `0644` UTF-8 (no BOM, LF) writes.
+`data/lexicon.json` (ordered JSON array of 1,263 entries), `data/clean_images.json`, `data/themes.json`, `data/packs/{hi,zh}.json`, and `data/wordlists.json` are the canonical sources of truth. Generated JS bundles (`definitions.js`, `sentences.js`, `enrichments.js`, `theme_packs.js`, `wordlists.js`) are derived deterministically with Pillow image inspection and atomic `0644` UTF-8 (no BOM, LF) writes.
 
 ```bash
-# Build JS bundles + theme_packs.js:
+# Build JS bundles + theme_packs.js + wordlists.js:
 # - Merges data/shards/clean_imgs_*.json, vn_imgs_*.json, vn_wave*.json -> data/clean_images.json
 # - Merges data/shards/hi_imgs_*.json -> data/packs/hi.json & zh_imgs_*.json -> data/packs/zh.json
-# - Compiles definitions.js, sentences.js, enrichments.js (+ meta.themeImgs), and theme_packs.js
+# - Compiles definitions.js, sentences.js, enrichments.js (+ meta.themeImgs), theme_packs.js, and wordlists.js
 python3 scripts/build_dataset.py
 
-# Verify all emitted JS bundles (including theme_packs.js) match data/ and images/ byte-for-byte
+# Verify all emitted JS bundles (including theme_packs.js and wordlists.js) match data/ and images/ byte-for-byte
 python3 scripts/build_dataset.py --check
 
 # Remove temporary data/inputs/ and data/shards/ after a verified build
@@ -146,13 +167,13 @@ python3 generate_images.py --theme zh --themed-dir --dry-run --limit 3
 
 ## Automated Validation
 
-Run the full CI suite after modifying data, packs, images, styles, docs, or app code:
+Run the full CI suite after modifying data, packs, wordlists, images, styles, docs, or app code:
 
 ```bash
-# Core dataset, IPA, Han-Viet, theme packs (hi/zh), images, Node 22 blanker, and safety checks
+# Core dataset, IPA, Han-Viet, theme packs (hi/zh), exam wordlists, images, Node 22 blanker, and safety checks
 python3 tests/validate_vocab.py
 
-# Full verification (adds build_dataset.py --check incl. theme_packs.js and export_csv.py smoke test)
+# Full verification (adds build_dataset.py --check incl. theme_packs.js & wordlists.js, plus export_csv.py smoke test)
 python3 tests/validate_vocab.py --full
 ```
 
@@ -163,6 +184,7 @@ Key checks include:
 - Strict GA IPA stress & coda checks, `pos`/`tone` enums, same-POS `synonyms` rules, and *Từ Hán-Việt* syntax / false-friend / no-*Chữ Hán* linter.
 - Dual-sentence word counts (`10–32`), expanded meta-definition ban regex (incl. `matchForms`), cultural tourist-cliché ban regexes, and Node 22 Unicode `/giu` blanker parity across all 2,526 core sentences plus all Hindi & Chinese pack sentences.
 - Theme pack validation (`data/packs/hi.json`, `data/packs/zh.json`, `theme_packs.js`, `images/themes/{hi,zh}/*.webp`): valid `800×450` RGB WebP with 0 EXIF, canonical `words.txt` keys, Devanagari in `hi` glosses, CJK in `zh` glosses, `10–32` word cultural sentences passing the Unicode `/giu` blanker, zero meta-defs, zero clichés, and exact parity with `theme_packs.js` and `meta.themeImgs`.
+- Exam wordlist validation (`data/wordlists.json`, `wordlists.js`): exact schema (`id`, `name`, `shortLabel`, `exam`, `description`, `sourceTitle`, `sourceAuthor`, `sourceUrl`, `totalInSource`, `methodologyNote`, `words[]`), `https://` source URLs, 0 duplicate IDs, 0 duplicate words per list, 100% membership in `words.txt`, non-empty lists, byte-for-byte parity with `wordlists.js`, and copy-policy compliance.
 - Pillow validation on all 1,263 base `.webp` files (`0` `.png`, `0` 0-byte, verified `800×450` entries in `data/clean_images.json`, 100% `imgKind` and `themeImgs` parity).
 - Validation of `data/themes.json` schema (`status`, `packSize`, `langAttr`, `meaningLabel`, `exampleLabel`, `artDirection`) across all 4 themes (`vi`, `hi`, `zh`, `global`).
 - Static scan banning `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`onclick=`, direct `localStorage.` outside wrappers, UTC `toISOString().slice(0, 10)`, bare `/\b` headword regexes, legacy purple palette colors, and out-of-scope agency copy across UI and `README.md`.
@@ -178,11 +200,13 @@ vocabcards/
 ├── sentences.js                      # GENERATED: SENTENCES ([s_global, s_viet])
 ├── enrichments.js                    # GENERATED: compact ENRICHMENTS (+ imgKind/cleanImg/themeImgs)
 ├── theme_packs.js                    # GENERATED: compact THEME_PACKS (live hi & zh 50-card packs)
+├── wordlists.js                      # GENERATED: compact WORDLISTS (5 curated GRE & TOEFL exam decks)
 ├── words.txt                         # Canonical ordered 1,263 headword keys
 ├── data/
 │   ├── lexicon.json                  # Canonical ordered JSON array (1,263 core entries)
 │   ├── clean_images.json             # Verified text-free 800x450 WebP manifest
 │   ├── themes.json                   # Multi-language cultural theme registry (vi, hi, zh, global)
+│   ├── wordlists.json                # 5 curated GRE & TOEFL exam wordlist decks + authoritative sources
 │   └── packs/
 │       ├── hi.json                   # 50-card Hindi cultural theme pack (Devanagari + India examples)
 │       └── zh.json                   # 50-card Chinese cultural theme pack (Simplified Chinese + China examples)
@@ -190,7 +214,7 @@ vocabcards/
 │   └── themes/
 │       ├── hi/                       # 50 x India-themed 800x450 RGB WebPs
 │       └── zh/                       # 50 x China-themed 800x450 RGB WebPs
-├── scripts/build_dataset.py          # Atomic bundle + wave shard + theme_packs.js builder
+├── scripts/build_dataset.py          # Atomic bundle + wave shard + theme_packs.js + wordlists.js builder
 ├── tests/validate_vocab.py           # Automated CI validator (--full)
 ├── export_csv.py                     # Trailing-comma-safe UTF-8-SIG CSV exporter
 ├── make_pptx.py                      # Editorial dark-slate PowerPoint generator

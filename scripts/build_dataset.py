@@ -13,6 +13,7 @@ Sources (default build):
   - data/clean_images.json            Verified text-free 16:9 800x450 WebP manifest
   - data/packs/hi.json                Optional 50-card Hindi cultural theme pack
   - data/packs/zh.json                Optional 50-card Chinese cultural theme pack
+  - data/wordlists.json               Optional curated GRE & TOEFL exam wordlist decks
   - images/<word>.webp                Inspected live via Pillow for imgKind
   - images/themes/<theme>/<word>.webp Theme-specific 800x450 RGB WebPs -> meta.themeImgs & theme_packs.js
 
@@ -24,6 +25,7 @@ Outputs (written atomically via temp file + os.replace, 0644, UTF-8 no BOM, LF):
   - sentences.js                      const SENTENCES = ...;\n
   - enrichments.js                    const ENRICHMENTS = ...;\n (compact JSON)
   - theme_packs.js                    const THEME_PACKS = ...;\n (compact JSON)
+  - wordlists.js                      const WORDLISTS = ...;\n (compact JSON, when data/wordlists.json exists)
 
 Flags:
   --check           Verify emitted JS files match data/ + images/ byte-for-byte
@@ -53,6 +55,7 @@ SHARDS_DIR = DATA_DIR / "shards"
 PACKS_DIR = DATA_DIR / "packs"
 LEXICON_FILE = DATA_DIR / "lexicon.json"
 CLEAN_IMAGES_FILE = DATA_DIR / "clean_images.json"
+WORDLISTS_FILE = DATA_DIR / "wordlists.json"
 IMAGES_DIR = ROOT / "images"
 THEMES_IMAGES_DIR = IMAGES_DIR / "themes"
 
@@ -60,10 +63,27 @@ DEFINITIONS_JS = ROOT / "definitions.js"
 SENTENCES_JS = ROOT / "sentences.js"
 ENRICHMENTS_JS = ROOT / "enrichments.js"
 THEME_PACKS_JS = ROOT / "theme_packs.js"
+WORDLISTS_JS = ROOT / "wordlists.js"
 
 LEX_SHARD_COUNT = 8
 CLEAN_SIZE = (800, 450)
 THEME_PACK_LANGS = ("hi", "zh")
+VALID_WORDLIST_EXAMS = ("GRE", "TOEFL", "IELTS", "Academic")
+WORDLIST_REQUIRED_KEYS = (
+    "id",
+    "name",
+    "shortLabel",
+    "exam",
+    "description",
+    "sourceTitle",
+    "sourceAuthor",
+    "sourceUrl",
+    "totalInSource",
+    "methodologyNote",
+    "words",
+)
+WORDLIST_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+HTTPS_URL_RE = re.compile(r"^https://[^\s/]+(?:/[^\s]*)?$")
 
 CORE_KEYS = (
     "word",
@@ -501,6 +521,107 @@ def render_theme_packs(
     return theme_packs_js, stats
 
 
+def normalize_wordlists(raw: Any, word_set: set[str], source: str) -> list[dict[str, Any]]:
+    """Validate data/wordlists.json against the strict exam wordlist schema."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{source} must be a non-empty JSON array, got {type(raw).__name__}")
+
+    required_set = set(WORDLIST_REQUIRED_KEYS)
+    cleaned: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ValueError(f"{source}[{idx}] must be an object, got {type(item).__name__}")
+        missing = [k for k in WORDLIST_REQUIRED_KEYS if k not in item]
+        if missing:
+            raise ValueError(f"{source}[{idx}] missing required key(s): {missing}")
+        extra = sorted(set(item.keys()) - required_set)
+        if extra:
+            raise ValueError(f"{source}[{idx}] has unexpected key(s): {extra}")
+
+        wl_id = item["id"]
+        if not isinstance(wl_id, str) or not wl_id.strip():
+            raise ValueError(f"{source}[{idx}] missing non-empty string 'id'")
+        wl_id = wl_id.strip()
+        if not unicodedata.is_normalized("NFC", wl_id):
+            raise ValueError(f"{source}[{idx}].id is not NFC-normalized: {wl_id!r}")
+        if not WORDLIST_ID_RE.match(wl_id):
+            raise ValueError(f"{source}[{idx}].id has invalid slug format: {wl_id!r}")
+        if wl_id in seen_ids:
+            raise ValueError(f"{source} contains duplicate wordlist id: {wl_id!r}")
+        seen_ids.add(wl_id)
+
+        exam = item["exam"]
+        if not isinstance(exam, str) or exam not in VALID_WORDLIST_EXAMS:
+            raise ValueError(
+                f"{source}[{wl_id!r}].exam must be one of {VALID_WORDLIST_EXAMS}, got {exam!r}"
+            )
+
+        str_fields: dict[str, str] = {}
+        for key in ("name", "shortLabel", "description", "sourceTitle", "sourceAuthor", "methodologyNote"):
+            val = item[key]
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f"{source}[{wl_id!r}].{key} must be a non-empty string")
+            val_clean = val.strip()
+            if not unicodedata.is_normalized("NFC", val_clean):
+                raise ValueError(f"{source}[{wl_id!r}].{key} is not NFC-normalized")
+            str_fields[key] = val_clean
+
+        source_url = item["sourceUrl"]
+        if not isinstance(source_url, str) or not source_url.strip():
+            raise ValueError(f"{source}[{wl_id!r}].sourceUrl must be a non-empty string")
+        source_url = source_url.strip()
+        if not HTTPS_URL_RE.match(source_url):
+            raise ValueError(f"{source}[{wl_id!r}].sourceUrl must be a valid https:// URL: {source_url!r}")
+
+        total_in_source = item["totalInSource"]
+        if total_in_source is not None:
+            if not isinstance(total_in_source, int) or isinstance(total_in_source, bool) or total_in_source <= 0:
+                raise ValueError(
+                    f"{source}[{wl_id!r}].totalInSource must be a positive integer or null, got {total_in_source!r}"
+                )
+
+        raw_words = item["words"]
+        if not isinstance(raw_words, list) or not raw_words:
+            raise ValueError(f"{source}[{wl_id!r}].words must be a non-empty array")
+        wl_words: list[str] = []
+        seen_words: set[str] = set()
+        for w_idx, w in enumerate(raw_words):
+            if not isinstance(w, str) or not w:
+                raise ValueError(f"{source}[{wl_id!r}].words[{w_idx}] must be a non-empty string")
+            if not unicodedata.is_normalized("NFC", w):
+                raise ValueError(f"{source}[{wl_id!r}].words[{w_idx}] is not NFC-normalized: {w!r}")
+            if w not in word_set:
+                raise ValueError(f"{source}[{wl_id!r}].words[{w_idx}] unknown word not in words.txt: {w!r}")
+            if w in seen_words:
+                raise ValueError(f"{source}[{wl_id!r}].words contains duplicate word: {w!r}")
+            seen_words.add(w)
+            wl_words.append(w)
+
+        cleaned.append(
+            {
+                "id": wl_id,
+                "name": str_fields["name"],
+                "shortLabel": str_fields["shortLabel"],
+                "exam": exam,
+                "description": str_fields["description"],
+                "sourceTitle": str_fields["sourceTitle"],
+                "sourceAuthor": str_fields["sourceAuthor"],
+                "sourceUrl": source_url,
+                "totalInSource": total_in_source,
+                "methodologyNote": str_fields["methodologyNote"],
+                "words": wl_words,
+            }
+        )
+    return cleaned
+
+
+def render_wordlists(wordlists: list[dict[str, Any]]) -> str:
+    """Compile validated data/wordlists.json entries into compact wordlists.js."""
+    return f"const WORDLISTS = {json.dumps(wordlists, separators=(',', ':'), ensure_ascii=False)};\n"
+
+
 def inspect_image(word: str, clean_manifest: dict[str, str]) -> tuple[bool, str, str]:
     """Return (cleanImg, imgKind, sceneCaption) for words.txt headword."""
     img_path = IMAGES_DIR / f"{word}.webp"
@@ -674,6 +795,15 @@ def main() -> int:
                 print(f"theme_packs counts: {summary}")
             expected[THEME_PACKS_JS] = theme_packs_js
 
+        if WORDLISTS_FILE.exists():
+            wordlists = normalize_wordlists(
+                load_json_strict(WORDLISTS_FILE), word_set, str(WORDLISTS_FILE.relative_to(ROOT))
+            )
+            wordlists_js = render_wordlists(wordlists)
+            wl_summary = ", ".join(f"{wl['id']}={len(wl['words'])}" for wl in wordlists)
+            print(f"wordlists counts: {wl_summary}")
+            expected[WORDLISTS_JS] = wordlists_js
+
         return check_outputs(expected)
 
     # Build mode: merge shards when present, otherwise load canonical data/*.json.
@@ -737,6 +867,13 @@ def main() -> int:
             else:
                 print(f"Loaded existing data/packs/{lang}.json ({len(entries)} entries)")
 
+    wordlists: list[dict[str, Any]] | None = None
+    if WORDLISTS_FILE.exists():
+        wordlists = normalize_wordlists(
+            load_json_strict(WORDLISTS_FILE), word_set, str(WORDLISTS_FILE.relative_to(ROOT))
+        )
+        print(f"Loaded existing {WORDLISTS_FILE.relative_to(ROOT)} ({len(wordlists)} deck(s))")
+
     defs_js, sents_js, enrich_js, kind_counts = render_outputs(words, lexicon, clean_manifest, theme_images)
     theme_packs_js, pack_stats = render_theme_packs(packs_by_lang)
 
@@ -746,6 +883,9 @@ def main() -> int:
         ENRICHMENTS_JS: enrich_js,
         THEME_PACKS_JS: theme_packs_js,
     }
+    if wordlists is not None:
+        outputs[WORDLISTS_JS] = render_wordlists(wordlists)
+
     for path, content in outputs.items():
         atomic_write_text(path, content)
         print(f"Wrote {path.relative_to(ROOT)} ({len(content.encode('utf-8')):,} B)")
@@ -756,6 +896,9 @@ def main() -> int:
     if pack_stats:
         summary = ", ".join(f"{lg}={tot} ({cln} cleanImg)" for lg, (tot, cln) in pack_stats.items())
         print(f"theme_packs counts: {summary}")
+    if wordlists is not None:
+        wl_summary = ", ".join(f"{wl['id']}={len(wl['words'])}" for wl in wordlists)
+        print(f"wordlists counts: {wl_summary}")
 
     # Verify byte-for-byte before allowing shard cleanup.
     if check_outputs(outputs) != 0:
