@@ -42,6 +42,9 @@ WORDLISTS_JS = ROOT / "wordlists.js"
 INDEX_HTML = ROOT / "index.html"
 STYLES_CSS = ROOT / "styles.css"
 APP_JS = ROOT / "app.js"
+MANIFEST_FILE = ROOT / "manifest.webmanifest"
+SW_JS = ROOT / "sw.js"
+ICONS_DIR = ROOT / "icons"
 README_MD = ROOT / "README.md"
 BUILD_SCRIPT = ROOT / "scripts" / "build_dataset.py"
 EXPORT_SCRIPT = ROOT / "export_csv.py"
@@ -1233,6 +1236,92 @@ console.log(JSON.stringify({ ok: true, sentencesChecked: cases.length * 2 }));
             report.fail("node-blanker", f"Node blanker check crashed: {res.stderr.strip()}")
 
 
+def check_pwa(report: Report) -> None:
+    """Validate manifest.webmanifest, opaque PNG icons (iOS/PWA), sw.js syntax, and index.html PWA tags."""
+    if not MANIFEST_FILE.exists():
+        report.fail("pwa", "Missing manifest.webmanifest")
+    else:
+        raw_bytes = MANIFEST_FILE.read_bytes()
+        if raw_bytes.startswith(b"\xef\xbb\xbf"):
+            report.fail("pwa", "manifest.webmanifest has UTF-8 BOM")
+        if b"\r\n" in raw_bytes:
+            report.fail("pwa", "manifest.webmanifest has CRLF line endings")
+        try:
+            manifest = json.loads(raw_bytes.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            report.fail("pwa", f"manifest.webmanifest invalid JSON: {exc}")
+            manifest = None
+        if isinstance(manifest, dict):
+            for field in ("name", "short_name", "start_url", "scope", "display"):
+                if not isinstance(manifest.get(field), str) or not manifest[field].strip():
+                    report.fail("pwa", f"manifest.webmanifest missing non-empty {field!r}")
+            for path_field in ("start_url", "scope"):
+                val = manifest.get(path_field, "")
+                if isinstance(val, str) and val.startswith("/"):
+                    report.fail("pwa", f"manifest.webmanifest {path_field!r} must be relative for subpath hosting (got {val!r})")
+            raw_lower = raw_bytes.decode("utf-8", errors="ignore").lower()
+            for hx in LEGACY_PURPLE_HEXES:
+                if hx in raw_lower:
+                    report.fail("palette", f"manifest.webmanifest contains legacy purple hex {hx}")
+            icons = manifest.get("icons")
+            if not isinstance(icons, list) or not icons:
+                report.fail("pwa", "manifest.webmanifest missing non-empty 'icons' array")
+            else:
+                for ic in icons:
+                    src = ic.get("src") if isinstance(ic, dict) else None
+                    sizes = ic.get("sizes") if isinstance(ic, dict) else None
+                    if not isinstance(src, str) or not src.strip():
+                        report.fail("pwa", "manifest.webmanifest icon missing 'src'")
+                        continue
+                    icon_path = ROOT / src
+                    if not icon_path.exists():
+                        report.fail("pwa", f"manifest.webmanifest icon missing on disk: {src}")
+                        continue
+                    try:
+                        with Image.open(icon_path) as im:
+                            if im.format != "PNG":
+                                report.fail("pwa", f"{src}: expected PNG, got {im.format}")
+                            if im.mode != "RGB":
+                                report.fail("pwa", f"{src}: expected opaque RGB mode for iOS compatibility, got {im.mode}")
+                            if isinstance(sizes, str) and "x" in sizes:
+                                w_s, h_s = sizes.split("x", 1)
+                                if im.size != (int(w_s), int(h_s)):
+                                    report.fail("pwa", f"{src}: size {im.size} != declared {sizes}")
+                    except (UnidentifiedImageError, OSError, ValueError) as exc:
+                        report.fail("pwa", f"{src}: unreadable icon ({exc})")
+
+    apple_icon = ICONS_DIR / "apple-touch-icon-180.png"
+    if not apple_icon.exists():
+        report.fail("pwa", "Missing icons/apple-touch-icon-180.png")
+    else:
+        try:
+            with Image.open(apple_icon) as im:
+                if im.format != "PNG" or im.mode != "RGB" or im.size != (180, 180):
+                    report.fail("pwa", f"icons/apple-touch-icon-180.png must be 180x180 opaque RGB PNG (got {im.format} {im.mode} {im.size})")
+        except (UnidentifiedImageError, OSError) as exc:
+            report.fail("pwa", f"icons/apple-touch-icon-180.png unreadable ({exc})")
+
+    if not SW_JS.exists():
+        report.fail("pwa", "Missing sw.js service worker")
+    else:
+        sw_text = SW_JS.read_text(encoding="utf-8")
+        if CIA_BANNED_RE.search(sw_text):
+            report.fail("copy-policy", "sw.js contains banned 'CIA' reference")
+        if shutil.which("node"):
+            res = subprocess.run(["node", "--check", str(SW_JS)], capture_output=True, text=True)
+            if res.returncode != 0:
+                report.fail("pwa", f"node --check sw.js failed: {res.stderr.strip()}")
+
+    if INDEX_HTML.exists():
+        html_raw = INDEX_HTML.read_text(encoding="utf-8")
+        if 'rel="manifest"' not in html_raw:
+            report.fail("pwa", 'index.html missing <link rel="manifest">')
+        if 'rel="apple-touch-icon"' not in html_raw:
+            report.fail("pwa", 'index.html missing <link rel="apple-touch-icon">')
+        if 'apple-mobile-web-app-capable' not in html_raw:
+            report.fail("pwa", "index.html missing apple-mobile-web-app-capable meta tag")
+
+
 def check_static_safety(report: Report) -> None:
     dom_sink_re = re.compile(
         r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b|\bonclick\s*=",
@@ -1617,11 +1706,12 @@ def main() -> int:
             if unicode_find_all(s1, [wc_term]):
                 report.warn("cliche", f"{word} s_viet: review potential trope {wc_term!r}")
 
-    # 5. Images, imgKind parity, cultural theme registry, live theme packs (hi/zh), and exam wordlists
+    # 5. Images, imgKind parity, cultural theme registry, live theme packs (hi/zh), exam wordlists, and PWA assets
     check_images(words, js_enrich if isinstance(js_enrich, dict) else None, report)
     check_themes(report)
     check_theme_packs(words, lexicon, report)
     check_wordlists(words, report)
+    check_pwa(report)
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:
