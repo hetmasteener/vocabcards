@@ -1332,6 +1332,7 @@
     clozePromptObj: null,
     clozeAnswered: false,
     clozeChosen: null,
+    clozeDraft: '',
     clozeHintLevel: 0,
     clozeHintUsed: false,
     clozeViShown: false,
@@ -2822,12 +2823,37 @@
     appState.clozePromptObj = promptObj;
     appState.clozeAnswered = false;
     appState.clozeChosen = null;
+    appState.clozeDraft = '';
     appState.clozeHintLevel = 0;
     appState.clozeHintUsed = false;
     appState.clozeViShown = false;
   }
 
+  function isTypedQuiz() {
+    return document.getElementById('quizFormat')?.value === 'type';
+  }
+
+  function normalizeAnswer(value) {
+    if (typeof value !== 'string') return '';
+    return foldVi(value.replace(/[’‘`]/g, "'")).trim().replace(/\s+/g, ' ');
+  }
+
+  function isAcceptedTypedAnswer(rawValue, word, meta) {
+    const answer = normalizeAnswer(rawValue);
+    if (!answer) return false;
+    if (answer === normalizeAnswer(word)) return true;
+    const candidates = getCandidateForms(word, meta);
+    for (let i = 0; i < candidates.length; i++) {
+      if (answer === normalizeAnswer(candidates[i])) return true;
+    }
+    return false;
+  }
+
   function renderCloze() {
+    const fmtEl = document.getElementById('quizFormat');
+    if (fmtEl) {
+      fmtEl.disabled = appState.clozeAnswered && !appState.deckComplete && appState.queue.length > 0;
+    }
     appState.renderSeq += 1;
     const mount = document.getElementById('clozeMount');
     const counter = document.getElementById('clozeCounter');
@@ -2914,6 +2940,7 @@
     updateProgressBar(appState.idx + 1, total);
 
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
+      typed: isTypedQuiz(),
       answered: appState.clozeAnswered,
       chosen: appState.clozeChosen,
       hintLevel: appState.clozeHintLevel,
@@ -2982,7 +3009,7 @@
         el('button', {
           type: 'button',
           className: 'btn btn-secondary btn-sm',
-          text: ctx.hintLevel === 0 ? 'Hint · [H]' : 'Hint shown',
+          text: ctx.hintLevel ? 'Hint shown' : (ctx.typed ? 'First letter' : 'Hint · [H]'),
           disabled: ctx.hintLevel > 0,
           onClick: ctx.onHint
         })
@@ -3009,7 +3036,7 @@
         const re = buildUnicodeMatcher(getCandidateForms(word, meta));
         const maskedColloc = (meta.collocation && re) ? meta.collocation.replace(re, '_____') : '';
         const safeColloc = Boolean(maskedColloc && maskedColloc !== meta.collocation && !hasResidualLeak(maskedColloc, word, meta));
-        const partner = safeColloc
+        const partner = !ctx.typed && safeColloc
           ? `Phrase hint: ${maskedColloc}`
           : `Starts with "${word.slice(0, 1).toUpperCase()}" (${word.length} letters)`;
         const hintLines = [el('p', { className: 'hint-snippet', text: partner })];
@@ -3023,32 +3050,54 @@
       }
     }
 
-    // 4-option choice fieldset
-    const grid = el('div', { className: 'cloze-grid' }, options.map((opt, idx) => {
-      const isTarget = opt === word;
-      const isChosen = opt === ctx.chosen;
-      let cls = 'choice-btn';
-      if (ctx.answered) {
-        if (isTarget) cls += ' is-correct';
-        else if (isChosen) cls += ' is-wrong';
-        else cls += ' is-dim';
-      }
-      return el('button', {
-        type: 'button',
-        className: cls,
-        disabled: ctx.answered,
-        dataset: { choiceIdx: idx },
-        onClick: () => ctx.onPick(opt)
-      }, [
-        el('span', { className: 'choice-key', 'aria-hidden': 'true', text: String(idx + 1) }),
-        el('span', { text: opt })
-      ]);
-    }));
+    if (ctx.typed && !ctx.answered) {
+      const input = el('input', {
+        id: 'quizAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
+        autocapitalize: 'none', autocorrect: 'off', value: appState.clozeDraft,
+        onInput: e => { appState.clozeDraft = e.target.value; }
+      });
+      bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
+        e.preventDefault();
+        const trimmed = input.value.trim();
+        if (normalizeAnswer(trimmed)) {
+          ctx.onPick(isAcceptedTypedAnswer(trimmed, word, meta) ? word : trimmed);
+        }
+      } }, [
+        el('label', { for: input.id, text: 'Type the missing English word' }),
+        input,
+        el('div', { className: 'hint-actions' }, [
+          el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' }),
+          el('button', { type: 'button', className: 'btn btn-secondary', text: 'Show answer', onClick: () => ctx.onPick('') })
+        ])
+      ]));
+    } else if (!ctx.typed) {
+      // 4-option choice fieldset
+      const grid = el('div', { className: 'cloze-grid' }, options.map((opt, idx) => {
+        const isTarget = opt === word;
+        const isChosen = opt === ctx.chosen;
+        let cls = 'choice-btn';
+        if (ctx.answered) {
+          if (isTarget) cls += ' is-correct';
+          else if (isChosen) cls += ' is-wrong';
+          else cls += ' is-dim';
+        }
+        return el('button', {
+          type: 'button',
+          className: cls,
+          disabled: ctx.answered,
+          dataset: { choiceIdx: idx },
+          onClick: () => ctx.onPick(opt)
+        }, [
+          el('span', { className: 'choice-key', 'aria-hidden': 'true', text: String(idx + 1) }),
+          el('span', { text: opt })
+        ]);
+      }));
 
-    bodyChildren.push(el('fieldset', { className: 'cloze-fieldset' }, [
-      el('legend', { className: 'sr-only', text: 'Choose the best word for the blank' }),
-      grid
-    ]));
+      bodyChildren.push(el('fieldset', { className: 'cloze-fieldset' }, [
+        el('legend', { className: 'sr-only', text: 'Choose the best word for the blank' }),
+        grid
+      ]));
+    }
 
     // Elaborated corrective feedback post-response
     if (ctx.answered) {
@@ -3059,7 +3108,7 @@
             className: 'feedback-verdict ' + (isCorrect ? 'is-ok' : 'is-bad'),
             text: isCorrect
               ? (ctx.hintUsed ? 'Correct (hint used — capped at Hard)' : 'Correct!')
-              : `Not quite — the answer is “${word}”`
+              : ctx.typed ? `Target word: ${word}` : `Not quite — the answer is “${word}”`
           }),
           el('div', { className: 'meta-line' }, [
             createAudioBtn('Listen', () => speakText(promptObj.rawSentence || word, 1.0), true, `Play completed sentence for ${word} at normal speed`, true),
@@ -3068,7 +3117,10 @@
         ])
       ];
 
-      if (!isCorrect && ctx.chosen) {
+      if (ctx.typed && !isCorrect && ctx.chosen) {
+        fbChildren.push(el('p', { className: 'typed-user-answer', text: 'You typed “' + ctx.chosen + '”' }));
+      }
+      if (!ctx.typed && !isCorrect && ctx.chosen) {
         const chosenMeta = getMeta(ctx.chosen);
         fbChildren.push(el('div', { className: 'compare-grid' }, [
           el('div', { className: 'compare-box compare-wrong' }, [
@@ -3154,7 +3206,7 @@
     if (appState.prefs.quizAutoTts && appState.clozePromptObj && appState.clozePromptObj.rawSentence) {
       speakText(appState.clozePromptObj.rawSentence, 1.0);
     }
-    announce(isCorrect ? 'Correct answer.' : `Incorrect. The correct answer is ${appState.clozeWord}.`);
+    announce(isCorrect ? 'Correct answer.' : `Target word: ${appState.clozeWord}.`);
     renderCloze();
   }
 
@@ -3183,6 +3235,9 @@
       appState.clozePromptObj = null;
     }
     renderCloze();
+    if (isTypedQuiz() && !appState.deckComplete) {
+      document.getElementById('quizAnswer')?.focus();
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -4737,7 +4792,7 @@
     if (mode === 'cloze') {
       if (!appState.clozeWord) return;
       if (!appState.clozeAnswered) {
-        if (['1', '2', '3', '4'].includes(key)) {
+        if (!isTypedQuiz() && ['1', '2', '3', '4'].includes(key)) {
           const idx = Number(key) - 1;
           if (idx >= 0 && idx < appState.clozeOptions.length) {
             e.preventDefault();
@@ -4902,6 +4957,10 @@
    * ------------------------------------------------------------------ */
 
   function wireEvents() {
+    document.getElementById('quizFormat')?.addEventListener('change', () => {
+      renderCloze();
+      document.getElementById('quizAnswer')?.focus();
+    });
     document.getElementById('streakPill')?.addEventListener('click', openAboutProgress);
     document.getElementById('searchToggleBtn')?.addEventListener('click', toggleQuickSearch);
     document.getElementById('deckOptionsBtn')?.addEventListener('click', () => toggleDeckOptions());
