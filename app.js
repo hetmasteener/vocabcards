@@ -1,4 +1,4 @@
-/* vocabcards v2.0 — Pure ES6 Active Recall & FSRS-6 Engine */
+/* vocabcards v2.2 — Pure ES6 Active Recall & FSRS-6 Engine */
 (function () {
   'use strict';
 
@@ -14,9 +14,7 @@
     srs: 'vocab_srs_v2',
     prefs: 'vocab_prefs_v2',
     streak: 'vocab_streak_v2',
-    legacyKnown: 'vocab_known',
-    legacyIndex: 'vocab_index',
-    legacyQueue: 'vocab_queue'
+    legacyKnown: 'vocab_known'
   });
 
   const CULTURAL_THEMES = Object.freeze({
@@ -354,7 +352,6 @@
         langAttr: 'vi',
         nativeName: 'Tiếng Việt',
         englishName: 'Vietnamese',
-        label: 'Tiếng Việt · Vietnamese Meaning',
         buttonLabel: 'Vietnamese meaning',
         exampleLabel: 'Everyday Vietnam Example',
         hintLabel: 'Show Vietnamese hint',
@@ -363,7 +360,6 @@
         sentence: sViet,
         imgUrl: resolveImageUrl(word, meta, 'vi'),
         cleanImg: meta.cleanImg,
-        imgKind: meta.imgKind,
         sceneCaption: meta.sceneCaption,
         hasPack: true,
         isPreviewFallback: false
@@ -385,7 +381,6 @@
           langAttr: isHi ? 'hi' : 'zh-Hans',
           nativeName: isHi ? 'हिन्दी' : '中文',
           englishName: isHi ? 'Hindi' : 'Chinese',
-          label: isHi ? 'हिन्दी · Hindi Meaning' : '中文 · Chinese Meaning',
           buttonLabel: isHi ? 'Hindi meaning' : 'Chinese meaning',
           exampleLabel: isHi ? 'Everyday India Example' : 'Everyday China Example',
           hintLabel: isHi ? 'Show Hindi hint' : 'Show Chinese hint',
@@ -393,8 +388,7 @@
           tip,
           sentence,
           imgUrl: `images/themes/${activeId}/${encodeURIComponent(String(word).normalize('NFC'))}.webp`,
-          cleanImg: true,
-          imgKind: 'clean',
+          cleanImg: pack.cleanImg !== false,
           sceneCaption,
           hasPack: true,
           isPreviewFallback: false
@@ -405,7 +399,6 @@
         langAttr: isHi ? 'hi' : 'zh-Hans',
         nativeName: isHi ? 'हिन्दी' : '中文',
         englishName: isHi ? 'Hindi' : 'Chinese',
-        label: isHi ? 'हिन्दी · Hindi Meaning' : '中文 · Chinese Meaning',
         buttonLabel: isHi ? 'Hindi meaning' : 'Chinese meaning',
         exampleLabel: '',
         hintLabel: '',
@@ -414,7 +407,6 @@
         sentence: '',
         imgUrl: buildImageUrl(word),
         cleanImg: meta.cleanImg,
-        imgKind: meta.imgKind,
         sceneCaption: meta.sceneCaption,
         hasPack: false,
         isPreviewFallback: true
@@ -426,7 +418,6 @@
       langAttr: 'en',
       nativeName: '',
       englishName: 'English',
-      label: '',
       buttonLabel: '',
       exampleLabel: 'Everyday Example',
       hintLabel: '',
@@ -435,7 +426,6 @@
       sentence: sViet,
       imgUrl: buildImageUrl(word),
       cleanImg: meta.cleanImg,
-      imgKind: meta.imgKind,
       sceneCaption: meta.sceneCaption,
       hasPack: false,
       isPreviewFallback: false
@@ -1334,7 +1324,6 @@
     hintOpen: false,
     viRevealed: false,
     legacyBackExpanded: false,
-    nudgeDismissed: new Set(),
     shuffleSeed: 0,
     usingShuffle: false,
     // Cloze state
@@ -1366,10 +1355,6 @@
 
   function getActiveThemeConfig() {
     return CULTURAL_THEMES[appState.prefs.culturalTheme] || CULTURAL_THEMES.vi;
-  }
-
-  function isViThemeActive() {
-    return appState.prefs.culturalTheme === 'vi';
   }
 
   function hasNativeLangTheme(themeId = appState.prefs.culturalTheme) {
@@ -1523,29 +1508,6 @@
       }
     }
 
-    // Read legacy queue & index defensively (never wipe legacy keys)
-    let legacyIdx = 0;
-    const rawIdx = readStorage(STORAGE_KEYS.legacyIndex);
-    if (rawIdx !== null) {
-      const parsed = Number.parseInt(rawIdx, 10);
-      if (Number.isFinite(parsed) && parsed >= 0) legacyIdx = parsed;
-    }
-    const queueRaw = parseJsonSafe(readStorage(STORAGE_KEYS.legacyQueue));
-    if (Array.isArray(queueRaw)) {
-      const deduped = [];
-      const seenQ = new Set();
-      for (let i = 0; i < queueRaw.length; i++) {
-        const w = queueRaw[i];
-        if (isSafeKey(w) && !seenQ.has(w) && dataset.wordSet.has(w)) {
-          seenQ.add(w);
-          deduped.push(w);
-        }
-      }
-      if (deduped.length > 0 && legacyIdx >= deduped.length) {
-        legacyIdx = 0;
-      }
-    }
-
     return {
       srs: {
         schemaVersion: SCHEMA_VERSION,
@@ -1553,8 +1515,7 @@
         desiredRetention: 0.90,
         cards
       },
-      migratedCount: Object.keys(cards).length,
-      legacyIdx
+      migratedCount: Object.keys(cards).length
     };
   }
 
@@ -1792,7 +1753,6 @@
         results.push({
           word: row.word,
           def: row.def,
-          vi: gloss,
           gloss,
           glossLang,
           score,
@@ -2273,7 +2233,7 @@
     return el('span', { className: 'tone-badge', dataset: { tone: t }, text: label });
   }
 
-  function createViSection(word, meta, card, context) {
+  function createViSection(word, card, context) {
     // context: { isRevealed, isOpen, onToggle, idSuffix }
     if (!context.isRevealed) return null;
     const pack = getActiveLangPack(word);
@@ -2360,7 +2320,7 @@
     }
 
     // Adaptive nudge when Always show is active and card is maturing
-    if (appState.prefs.viMode === 'on' && card.s >= 14 && card.reps >= 3 && !appState.nudgeDismissed.has(word)) {
+    if (appState.prefs.viMode === 'on' && card.s >= 14 && card.reps >= 3) {
       wrap.appendChild(el('div', { className: 'vi-nudge' }, [
         el('span', { text: 'Strong memory! Try "Show on tap" to test English-first recall.' }),
         el('button', {
@@ -2524,15 +2484,12 @@
     const meta = getMeta(word);
     const card = getCard(word);
     const def = getDef(word) || 'Definition unavailable for this entry.';
-    const [sGlobal, sViet] = getSentences(word);
+    const [sGlobal] = getSentences(word);
 
     counter.textContent = `${appState.idx + 1} / ${total}`;
     updateProgressBar(appState.idx + 1, total);
 
-    const cardEl = buildFlashcardNode(word, meta, card, def, sGlobal, sViet, {
-      mode: 'flashcard',
-      isRetry: false,
-      onGrade: g => gradeCurrentFlashcard(word, g),
+    const cardEl = buildFlashcardNode(word, meta, card, def, sGlobal, {
       onFlip: toggleFlip
     });
 
@@ -2574,7 +2531,7 @@
     mount.replaceChildren(...nodes);
   }
 
-  function buildFlashcardNode(word, meta, card, def, sGlobal, sViet, opts) {
+  function buildFlashcardNode(word, meta, card, def, sGlobal, opts) {
     const slowRateStr = `${appState.prefs.slowRate.toFixed(2)}×`;
     const isFlipped = opts.flipped !== undefined ? opts.flipped : appState.flipped;
     const isHintUsed = opts.hintUsed !== undefined ? opts.hintUsed : appState.hintUsed;
@@ -2703,7 +2660,7 @@
     }
     if (sGlobal || (pack.sentence && pack.exampleLabel)) bodyChildren.push(sentsStack);
 
-    const viSec = createViSection(word, meta, card, {
+    const viSec = createViSection(word, card, {
       isRevealed: true,
       isOpen: isViOpen,
       idSuffix,
@@ -3136,7 +3093,7 @@
         fbChildren.push(metaLine);
       }
 
-      const viSec = createViSection(word, meta, card, {
+      const viSec = createViSection(word, card, {
         isRevealed: true,
         isOpen: ctx.viShown,
         idSuffix,
@@ -3247,7 +3204,6 @@
       }
       return {
         word: w,
-        initialState: c.state,
         phase,
         status: 'pending', // 'pending' | 'queued' | 'cleared'
         retries: 0,
@@ -3577,7 +3533,7 @@
           el('span', { className: 'colloc-chip', text: meta.collocation })
         ]));
       }
-      const viPreview = createViSection(word, meta, card, {
+      const viPreview = createViSection(word, card, {
         isRevealed: true,
         isOpen: sp.currentViOpen,
         idSuffix: 'sprint-preview',
@@ -3603,10 +3559,8 @@
         el('div', { className: 'card-back-body' }, bChildren)
       ]);
     } else if (item.phase === 'flashcard') {
-      const [s0, s1] = getSentences(word);
-      bodyNode = buildFlashcardNode(word, meta, card, getDef(word), s0, s1, {
-        mode: 'flashcard',
-        isRetry: item.firstAttemptDone,
+      const [s0] = getSentences(word);
+      bodyNode = buildFlashcardNode(word, meta, card, getDef(word), s0, {
         idSuffix: 'sprint-card',
         flipped: sp.currentFlipped,
         hintUsed: sp.currentHintUsed,
@@ -4030,13 +3984,12 @@
     const pill = document.getElementById('streakPill');
     const txt = document.getElementById('streakText');
     if (!pill || !txt) return;
-    const { streak, restDaysLeft, activeToday } = computeStreak(appState.streak.activeDates);
+    const { streak, restDaysLeft } = computeStreak(appState.streak.activeDates);
     if (streak <= 0) {
       pill.hidden = true;
       return;
     }
     pill.hidden = false;
-    pill.dataset.active = String(activeToday);
     txt.textContent = `${streak}d`;
     pill.setAttribute(
       'aria-label',
