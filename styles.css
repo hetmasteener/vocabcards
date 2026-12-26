@@ -27,7 +27,6 @@
   --tone-warn: #B45309;
   --tone-warn-ink: #92400E;
   --tone-warn-soft: #FBF0DC;
-  --tone-warn-on-solid: #FFFDF8;
 
   --tone-neg: #B91C1C;
   --tone-neg-ink: #991B1B;
@@ -93,7 +92,6 @@
     --tone-warn: #FBBF24;
     --tone-warn-ink: #FCD34D;
     --tone-warn-soft: #332A16;
-    --tone-warn-on-solid: #141619;
 
     --tone-neg: #F87171;
     --tone-neg-ink: #FCA5A5;
@@ -140,7 +138,6 @@
   --tone-warn: #FBBF24;
   --tone-warn-ink: #FCD34D;
   --tone-warn-soft: #332A16;
-  --tone-warn-on-solid: #141619;
 
   --tone-neg: #F87171;
   --tone-neg-ink: #FCA5A5;
@@ -334,7 +331,6 @@ button {
 
 .icon-btn:hover {
   background: var(--bg-inset);
-  border-color: var(--border-strong);
 }
 
 /* Mode Tabs (Integrated into Header) */
@@ -669,7 +665,6 @@ button {
 
 .subtle-btn:hover {
   background: var(--bg-inset);
-  border-color: var(--border-strong);
 }
 
 .deck-options-btn {

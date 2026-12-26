@@ -35,7 +35,7 @@ The redesign is grounded in peer-reviewed cognitive science, FSI/DLI intensive l
 
 | Theme ID | Language | Status | Pack Size | Meaning Bridge | Source & Bundle | Image Directory (Fallback) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `vi` | Vietnamese (*Tiếng Việt*) | **Active** | 1,263 cards | Hán-Việt | `data/lexicon.json` → `enrichments.js` | `images/themes/vi/` → `images/` |
+| `vi` | Vietnamese (*Tiếng Việt*) | **Active** | 1,263 cards | Hán-Việt | `data/lexicon.json` → `enrichments.js` | `images/` |
 | `hi` | Hindi (*हिन्दी*) | **Preview** | 50 cards | Tatsama / Sanskrit-origin | `data/packs/hi.json` → `theme_packs.js` | `images/themes/hi/` → `images/` |
 | `zh` | Chinese (*中文*) | **Preview** | 50 cards | Chengyu / Formal Compound | `data/packs/zh.json` → `theme_packs.js` | `images/themes/zh/` → `images/` |
 | `global` | Global English | **Active** | 1,263 cards | — | `data/lexicon.json` | `images/` |
@@ -60,7 +60,7 @@ When `hi` or `zh` is selected, the 50 themed starter cards are prioritized at th
 - **`data/packs/hi.json` & `data/packs/zh.json`:** Ordered JSON arrays of 50 curated entries (`word`, `gloss`, `tip`, `sentence`, and optional spoiler-free `sceneCaption`).
 - **`theme_packs.js`:** Compact static bundle (`const THEME_PACKS = { "hi": { "<word>": { "gloss", "tip", "sentence", "sceneCaption", "cleanImg" } }, "zh": { ... } };`) compiled atomically by `scripts/build_dataset.py` after verifying each `images/themes/<lang>/<word>.webp` via Pillow (`800×450` RGB WebP).
 - **`meta.themeImgs` in `enrichments.js`:** Populated automatically for every headword with a verified `images/themes/<theme>/<word>.webp` override (`{"hi": true, "zh": true}`), keeping `resolveImageUrl()` zero-bloat with automatic fallback to `images/<word>.webp`.
-- **Themed Image Generation CLI:** `generate_images.py` reads cultural art-direction presets and anti-cliché rules directly from `data/themes.json` via `--theme {vi,hi,zh,global}` and writes either to `images/` or to `images/themes/<theme>/` with `--themed-dir`.
+- **Themed Image Generation CLI:** `generate_images.py` reads cultural art-direction presets (`promptPrefix`, `palette`, `avoidPrompt`) from `data/themes.json` and curated pack sentences from `data/packs/{hi,zh}.json` via `--theme {vi,hi,zh,global}` and writes either to `images/` or to `images/themes/<theme>/` with `--themed-dir`.
 
 ---
 
@@ -147,10 +147,6 @@ python3 scripts/build_dataset.py --cleanup-shards
 python3 export_csv.py
 python3 export_csv.py --sanitize-formulas --output vocab.csv
 
-# Build editorial PowerPoint deck (optional; requires python-pptx)
-python3 make_pptx.py --font "Plus Jakarta Sans"
-python3 make_pptx.py --no-vi --limit 50
-
 # Convert local PNGs to stripped-EXIF WebP (verifies integrity before backing up to images_orig/)
 python3 convert_to_webp.py --aspect 16:9 --width 800
 
@@ -160,8 +156,6 @@ python3 generate_images.py --theme hi --themed-dir --dry-run --limit 3
 python3 generate_images.py --theme zh --themed-dir --dry-run --limit 3
 # GEMINI_API_KEY=... python3 generate_images.py --theme hi --themed-dir --limit 10
 ```
-
-`fetch_definitions.py` is retained only as a cleaned-up legacy seed utility and refuses to overwrite an existing `definitions.js` without `--force-legacy`.
 
 ---
 
@@ -217,10 +211,8 @@ vocabcards/
 ├── scripts/build_dataset.py          # Atomic bundle + wave shard + theme_packs.js + wordlists.js builder
 ├── tests/validate_vocab.py           # Automated CI validator (--full)
 ├── export_csv.py                     # Trailing-comma-safe UTF-8-SIG CSV exporter
-├── make_pptx.py                      # Editorial dark-slate PowerPoint generator
 ├── convert_to_webp.py                # Verify-before-backup EXIF-stripped WebP converter
 ├── generate_images.py                # Theme-aware text-free 16:9 WebP CLI generator
-├── fetch_definitions.py              # Legacy dict CLI seed tool (--force-legacy guard)
 └── docs/                             # Research reports, PRD v1.1, and design reviews
 ```
 

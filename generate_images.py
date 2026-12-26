@@ -89,10 +89,11 @@ BUILTIN_THEMES: dict[str, dict[str, Any]] = {
         "id": "hi",
         "name": "Hindi",
         "nativeName": "हिन्दी",
-        "status": "planned",
+        "status": "preview",
         "imageDir": "images/themes/hi",
         "fallbackImageDir": "images",
-        "lexiconFields": {"contextSentence": "s_hi"},
+        "packFile": "data/packs/hi.json",
+        "lexiconFields": {"contextSentence": "sentence"},
         "artDirection": {
             "promptPrefix": (
                 "Warm modern editorial gouache illustration set in dignified contemporary or heritage India "
@@ -114,10 +115,11 @@ BUILTIN_THEMES: dict[str, dict[str, Any]] = {
         "id": "zh",
         "name": "Chinese",
         "nativeName": "中文",
-        "status": "planned",
+        "status": "preview",
         "imageDir": "images/themes/zh",
         "fallbackImageDir": "images",
-        "lexiconFields": {"contextSentence": "s_zh"},
+        "packFile": "data/packs/zh.json",
+        "lexiconFields": {"contextSentence": "sentence"},
         "artDirection": {
             "promptPrefix": (
                 "Warm modern editorial gouache illustration set in dignified contemporary or heritage China "
@@ -224,16 +226,39 @@ def get_model_and_endpoint() -> tuple[str, str]:
     return model, endpoint
 
 
-def load_entries() -> dict[str, dict[str, Any]]:
-    """Load curated entries from data/lexicon.json, falling back to definitions.js."""
+def load_entries(theme_cfg: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Load curated entries from data/lexicon.json (merged with any theme packFile), falling back to definitions.js."""
+    entries: dict[str, dict[str, Any]] = {}
     if LEXICON_FILE.exists():
         data = json.loads(LEXICON_FILE.read_text(encoding="utf-8"))
         if isinstance(data, list):
-            return {e["word"]: e for e in data if isinstance(e, dict) and "word" in e}
-    if DEFS_FILE.exists():
+            entries = {e["word"]: dict(e) for e in data if isinstance(e, dict) and "word" in e}
+    elif DEFS_FILE.exists():
         defs = load_js_var(DEFS_FILE, "DEFINITIONS")
-        return {w: {"word": w, "def": d or ""} for w, d in defs.items()}
-    return {}
+        entries = {w: {"word": w, "def": d or ""} for w, d in defs.items()}
+
+    pack_rel = theme_cfg.get("packFile") if isinstance(theme_cfg, dict) else None
+    if isinstance(pack_rel, str) and pack_rel.strip():
+        pack_path = Path(pack_rel)
+        if not pack_path.is_absolute():
+            pack_path = ROOT / pack_path
+        if pack_path.exists():
+            try:
+                pack_items = json.loads(pack_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"Warning: could not parse {pack_path.name} ({exc}); falling back to lexicon.", file=sys.stderr)
+                pack_items = []
+            if isinstance(pack_items, list):
+                for item in pack_items:
+                    if isinstance(item, dict) and isinstance(item.get("word"), str):
+                        word = item["word"]
+                        base = entries.get(word, {"word": word})
+                        merged_entry = {**base}
+                        for k in ("gloss", "tip", "sentence", "sceneCaption"):
+                            if item.get(k):
+                                merged_entry[k] = item[k]
+                        entries[word] = merged_entry
+    return entries
 
 
 def make_prompt(
@@ -325,7 +350,10 @@ def is_valid_webp(path: Path) -> bool:
         return False
     try:
         with Image.open(path) as img:
-            return img.format == "WEBP" and img.size[0] > 0 and img.size[1] > 0
+            if img.format != "WEBP" or img.size != TARGET_SIZE:
+                return False
+            img.verify()
+        return True
     except (UnidentifiedImageError, OSError):
         return False
 
@@ -435,7 +463,7 @@ def main() -> int:
     out_dir = resolve_out_dir(theme_id, theme_cfg, args.out_dir, args.themed_dir)
 
     all_words = [w.strip() for w in WORDS_FILE.read_text(encoding="utf-8").splitlines() if w.strip()]
-    entries = load_entries()
+    entries = load_entries(theme_cfg)
     selected = args.words if args.words else all_words
     todo = [w for w in selected if args.force or not is_valid_webp(out_dir / f"{w}.webp")]
     if args.limit > 0:
