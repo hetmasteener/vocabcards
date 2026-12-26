@@ -1332,6 +1332,7 @@
     clozePromptObj: null,
     clozeAnswered: false,
     clozeChosen: null,
+    clozeDraft: '',
     clozeHintLevel: 0,
     clozeHintUsed: false,
     clozeViShown: false,
@@ -2822,12 +2823,22 @@
     appState.clozePromptObj = promptObj;
     appState.clozeAnswered = false;
     appState.clozeChosen = null;
+    appState.clozeDraft = '';
     appState.clozeHintLevel = 0;
     appState.clozeHintUsed = false;
     appState.clozeViShown = false;
   }
 
+  function isTypedQuiz() {
+    return document.getElementById('quizFormat').value === 'type';
+  }
+
+  function normalizeAnswer(value) {
+    return value.trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
   function renderCloze() {
+    document.getElementById('quizFormat').disabled = appState.clozeAnswered && !appState.deckComplete && appState.queue.length > 0;
     appState.renderSeq += 1;
     const mount = document.getElementById('clozeMount');
     const counter = document.getElementById('clozeCounter');
@@ -2914,6 +2925,7 @@
     updateProgressBar(appState.idx + 1, total);
 
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
+      typed: isTypedQuiz(),
       answered: appState.clozeAnswered,
       chosen: appState.clozeChosen,
       hintLevel: appState.clozeHintLevel,
@@ -2982,7 +2994,7 @@
         el('button', {
           type: 'button',
           className: 'btn btn-secondary btn-sm',
-          text: ctx.hintLevel === 0 ? 'Hint · [H]' : 'Hint shown',
+          text: ctx.hintLevel ? 'Hint shown' : (ctx.typed ? 'First letter' : 'Hint · [H]'),
           disabled: ctx.hintLevel > 0,
           onClick: ctx.onHint
         })
@@ -3009,7 +3021,7 @@
         const re = buildUnicodeMatcher(getCandidateForms(word, meta));
         const maskedColloc = (meta.collocation && re) ? meta.collocation.replace(re, '_____') : '';
         const safeColloc = Boolean(maskedColloc && maskedColloc !== meta.collocation && !hasResidualLeak(maskedColloc, word, meta));
-        const partner = safeColloc
+        const partner = !ctx.typed && safeColloc
           ? `Phrase hint: ${maskedColloc}`
           : `Starts with "${word.slice(0, 1).toUpperCase()}" (${word.length} letters)`;
         const hintLines = [el('p', { className: 'hint-snippet', text: partner })];
@@ -3023,32 +3035,52 @@
       }
     }
 
-    // 4-option choice fieldset
-    const grid = el('div', { className: 'cloze-grid' }, options.map((opt, idx) => {
-      const isTarget = opt === word;
-      const isChosen = opt === ctx.chosen;
-      let cls = 'choice-btn';
-      if (ctx.answered) {
-        if (isTarget) cls += ' is-correct';
-        else if (isChosen) cls += ' is-wrong';
-        else cls += ' is-dim';
-      }
-      return el('button', {
-        type: 'button',
-        className: cls,
-        disabled: ctx.answered,
-        dataset: { choiceIdx: idx },
-        onClick: () => ctx.onPick(opt)
-      }, [
-        el('span', { className: 'choice-key', 'aria-hidden': 'true', text: String(idx + 1) }),
-        el('span', { text: opt })
-      ]);
-    }));
+    if (ctx.typed && !ctx.answered) {
+      const input = el('input', {
+        id: 'quizAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
+        autocapitalize: 'none', autocorrect: 'off', value: appState.clozeDraft,
+        onInput: e => { appState.clozeDraft = e.target.value; }
+      });
+      bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
+        e.preventDefault();
+        const answer = normalizeAnswer(input.value);
+        if (answer) ctx.onPick(answer === normalizeAnswer(word) ? word : input.value.trim());
+      } }, [
+        el('label', { for: input.id, text: 'Type the English headword' }),
+        input,
+        el('div', { className: 'hint-actions' }, [
+          el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' }),
+          el('button', { type: 'button', className: 'btn btn-secondary', text: 'Show answer', onClick: () => ctx.onPick('') })
+        ])
+      ]));
+    } else if (!ctx.typed) {
+      // 4-option choice fieldset
+      const grid = el('div', { className: 'cloze-grid' }, options.map((opt, idx) => {
+        const isTarget = opt === word;
+        const isChosen = opt === ctx.chosen;
+        let cls = 'choice-btn';
+        if (ctx.answered) {
+          if (isTarget) cls += ' is-correct';
+          else if (isChosen) cls += ' is-wrong';
+          else cls += ' is-dim';
+        }
+        return el('button', {
+          type: 'button',
+          className: cls,
+          disabled: ctx.answered,
+          dataset: { choiceIdx: idx },
+          onClick: () => ctx.onPick(opt)
+        }, [
+          el('span', { className: 'choice-key', 'aria-hidden': 'true', text: String(idx + 1) }),
+          el('span', { text: opt })
+        ]);
+      }));
 
-    bodyChildren.push(el('fieldset', { className: 'cloze-fieldset' }, [
-      el('legend', { className: 'sr-only', text: 'Choose the best word for the blank' }),
-      grid
-    ]));
+      bodyChildren.push(el('fieldset', { className: 'cloze-fieldset' }, [
+        el('legend', { className: 'sr-only', text: 'Choose the best word for the blank' }),
+        grid
+      ]));
+    }
 
     // Elaborated corrective feedback post-response
     if (ctx.answered) {
@@ -3059,7 +3091,7 @@
             className: 'feedback-verdict ' + (isCorrect ? 'is-ok' : 'is-bad'),
             text: isCorrect
               ? (ctx.hintUsed ? 'Correct (hint used — capped at Hard)' : 'Correct!')
-              : `Not quite — the answer is “${word}”`
+              : ctx.typed ? `Target word: ${word}` : `Not quite — the answer is “${word}”`
           }),
           el('div', { className: 'meta-line' }, [
             createAudioBtn('Listen', () => speakText(promptObj.rawSentence || word, 1.0), true, `Play completed sentence for ${word} at normal speed`, true),
@@ -3068,7 +3100,10 @@
         ])
       ];
 
-      if (!isCorrect && ctx.chosen) {
+      if (ctx.typed && !isCorrect && ctx.chosen) {
+        fbChildren.push(el('p', { text: 'You typed “' + ctx.chosen + '”' }));
+      }
+      if (!ctx.typed && !isCorrect && ctx.chosen) {
         const chosenMeta = getMeta(ctx.chosen);
         fbChildren.push(el('div', { className: 'compare-grid' }, [
           el('div', { className: 'compare-box compare-wrong' }, [
@@ -3154,7 +3189,7 @@
     if (appState.prefs.quizAutoTts && appState.clozePromptObj && appState.clozePromptObj.rawSentence) {
       speakText(appState.clozePromptObj.rawSentence, 1.0);
     }
-    announce(isCorrect ? 'Correct answer.' : `Incorrect. The correct answer is ${appState.clozeWord}.`);
+    announce(isCorrect ? 'Correct answer.' : `Target word: ${appState.clozeWord}.`);
     renderCloze();
   }
 
@@ -4737,7 +4772,7 @@
     if (mode === 'cloze') {
       if (!appState.clozeWord) return;
       if (!appState.clozeAnswered) {
-        if (['1', '2', '3', '4'].includes(key)) {
+        if (!isTypedQuiz() && ['1', '2', '3', '4'].includes(key)) {
           const idx = Number(key) - 1;
           if (idx >= 0 && idx < appState.clozeOptions.length) {
             e.preventDefault();
@@ -4901,88 +4936,11 @@
    * 20. Event Wiring, Cross-Tab Sync & Boot                            *
    * ------------------------------------------------------------------ */
 
-  // Practice rounds stay independent of scheduled reviews and card grades.
-  function startPractice(words = shuffleDeterministic(getFilteredWords().filter(w => getMeta(w).vi), Math.random).slice(0, 5)) {
-    const dialog = document.getElementById('practice');
-    const body = dialog.querySelector('.practice-body');
-    const status = dialog.querySelector('h2');
-    const misses = [];
-    let index = 0;
-    const button = (text, onClick, primary = false) => el('button', {
-      type: 'button', className: primary ? 'btn btn-primary' : 'btn btn-secondary', text, onClick
-    });
-    const normalize = s => s.trim().toLowerCase().replace(/\s+/g, ' ');
-
-    function render() {
-      body.replaceChildren();
-      if (!words.length) {
-        status.textContent = 'No Vietnamese prompts in this filter';
-        body.append('Try All words.');
-        return;
-      }
-      if (index === words.length) {
-        status.textContent = 'Recall · ' + (index - misses.length) + ' / ' + index + ' matched';
-        body.append('Practice only · Card grades unchanged.');
-        if (misses.length) body.append(button('Retry missed words', () => startPractice(misses), true));
-        body.append(button('New round', () => startPractice()));
-        body.querySelector('button').focus();
-        return;
-      }
-      const word = words[index];
-      const meta = getMeta(word);
-      const [globalExample, localExample] = getSentences(word);
-      const example = localExample || globalExample;
-      status.textContent = 'Việt → English · ' + (index + 1) + ' / ' + words.length;
-      const blank = blankSentence(example, word, meta);
-      body.append(el('strong', { lang: 'vi', text: meta.vi + ' (' + meta.pos + ')' }));
-      if (blank.ok) body.append(el('p', { text: blank.text }));
-
-      const input = el('input', {
-        id: 'practiceAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
-        autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done'
-      });
-      const hint = button('First letter', () => {
-        hint.textContent = word[0] + '…';
-        input.focus();
-      });
-      const check = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' });
-      const actions = el('div', { className: 'practice-actions' }, [
-        check, hint, button('Show answer', () => reveal(false))
-      ]);
-      const form = el('form', { onSubmit: event => {
-        event.preventDefault();
-        if (normalize(input.value)) reveal(normalize(input.value) === normalize(word));
-      } }, [el('label', { for: input.id, text: 'Type the English headword · Nhập từ gốc' }), input, actions]);
-      body.append(form);
-      input.focus();
-
-      function reveal(match) {
-        if (!match) misses.push(word);
-        const next = button(index + 1 === words.length ? 'See results' : 'Next', () => {
-          index++;
-          render();
-        }, true);
-        const feedback = el('div', { role: 'status' });
-        form.replaceWith(feedback);
-        feedback.append(
-          el('p', { text: match ? 'Matched!' : 'The target word was' }),
-          el('strong', { text: word + ' ' + meta.ipa }),
-          el('p', { text: meta.collocation })
-        );
-        if (input.value.trim() && !match) feedback.append(el('p', { text: 'You typed “' + input.value.trim() + '”' }));
-        body.append(next);
-        next.focus();
-      }
-    }
-
-    stopSpeech();
-    if (!dialog.open) dialog.showModal();
-    render();
-  }
-
   function wireEvents() {
-    document.getElementById('recallStart').addEventListener('click', () => startPractice());
-    document.getElementById('practice').addEventListener('keydown', e => e.stopPropagation());
+    document.getElementById('quizFormat').addEventListener('change', () => {
+      renderCloze();
+      document.getElementById('quizAnswer')?.focus();
+    });
     document.getElementById('streakPill')?.addEventListener('click', openAboutProgress);
     document.getElementById('searchToggleBtn')?.addEventListener('click', toggleQuickSearch);
     document.getElementById('deckOptionsBtn')?.addEventListener('click', () => toggleDeckOptions());
