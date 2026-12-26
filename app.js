@@ -2830,15 +2830,30 @@
   }
 
   function isTypedQuiz() {
-    return document.getElementById('quizFormat').value === 'type';
+    return document.getElementById('quizFormat')?.value === 'type';
   }
 
   function normalizeAnswer(value) {
-    return value.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (typeof value !== 'string') return '';
+    return foldVi(value.replace(/[’‘`]/g, "'")).trim().replace(/\s+/g, ' ');
+  }
+
+  function isAcceptedTypedAnswer(rawValue, word, meta) {
+    const answer = normalizeAnswer(rawValue);
+    if (!answer) return false;
+    if (answer === normalizeAnswer(word)) return true;
+    const candidates = getCandidateForms(word, meta);
+    for (let i = 0; i < candidates.length; i++) {
+      if (answer === normalizeAnswer(candidates[i])) return true;
+    }
+    return false;
   }
 
   function renderCloze() {
-    document.getElementById('quizFormat').disabled = appState.clozeAnswered && !appState.deckComplete && appState.queue.length > 0;
+    const fmtEl = document.getElementById('quizFormat');
+    if (fmtEl) {
+      fmtEl.disabled = appState.clozeAnswered && !appState.deckComplete && appState.queue.length > 0;
+    }
     appState.renderSeq += 1;
     const mount = document.getElementById('clozeMount');
     const counter = document.getElementById('clozeCounter');
@@ -3043,10 +3058,12 @@
       });
       bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
         e.preventDefault();
-        const answer = normalizeAnswer(input.value);
-        if (answer) ctx.onPick(answer === normalizeAnswer(word) ? word : input.value.trim());
+        const trimmed = input.value.trim();
+        if (normalizeAnswer(trimmed)) {
+          ctx.onPick(isAcceptedTypedAnswer(trimmed, word, meta) ? word : trimmed);
+        }
       } }, [
-        el('label', { for: input.id, text: 'Type the English headword' }),
+        el('label', { for: input.id, text: 'Type the missing English word' }),
         input,
         el('div', { className: 'hint-actions' }, [
           el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' }),
@@ -3101,7 +3118,7 @@
       ];
 
       if (ctx.typed && !isCorrect && ctx.chosen) {
-        fbChildren.push(el('p', { text: 'You typed “' + ctx.chosen + '”' }));
+        fbChildren.push(el('p', { className: 'typed-user-answer', text: 'You typed “' + ctx.chosen + '”' }));
       }
       if (!ctx.typed && !isCorrect && ctx.chosen) {
         const chosenMeta = getMeta(ctx.chosen);
@@ -3218,6 +3235,9 @@
       appState.clozePromptObj = null;
     }
     renderCloze();
+    if (isTypedQuiz() && !appState.deckComplete) {
+      document.getElementById('quizAnswer')?.focus();
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -4937,7 +4957,7 @@
    * ------------------------------------------------------------------ */
 
   function wireEvents() {
-    document.getElementById('quizFormat').addEventListener('change', () => {
+    document.getElementById('quizFormat')?.addEventListener('change', () => {
       renderCloze();
       document.getElementById('quizAnswer')?.focus();
     });
