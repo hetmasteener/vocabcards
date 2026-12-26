@@ -3822,7 +3822,6 @@
     ]);
 
     const allCountStr = counts.all.toLocaleString();
-    const illusCountStr = counts.illustrated.toLocaleString();
     const hiCount = getThemePackWordCount('hi') || 50;
     const zhCount = getThemePackWordCount('zh') || 50;
 
@@ -3925,18 +3924,8 @@
       ...makeShortcutRow([{ kbd: 'Esc' }], 'Close settings, clear search, or hide hint')
     ];
 
-    const artSummary = (counts.all > 0 && counts.illustrated >= counts.all)
-      ? `All ${illusCountStr} of ${allCountStr} cards feature newly upgraded, text-free 16:9 editorial illustrations (plus ${hiCount} India-themed and ${zhCount} China-themed starter illustrations available in Settings).`
-      : `${illusCountStr} of ${allCountStr} cards currently feature newly upgraded, text-free 16:9 editorial illustrations (filterable anytime under Deck options → New Art), alongside ${hiCount}-card Hindi and ${zhCount}-card Chinese themed preview packs. Older archive illustrations are automatically cropped or hidden before you reveal an answer so they never spoil a word.`;
-
-    const artAndShortcutsCard = el('section', { className: 'about-card' }, [
-      el('h2', { className: 'about-section-title', text: 'Artwork & Keyboard Shortcuts' }),
-      el('p', {
-        className: 'about-body',
-        text: artSummary
-      }),
-      el('hr', { className: 'about-divider' }),
-      el('h3', { className: 'setting-heading', text: 'Keyboard Shortcuts' }),
+    const shortcutsCard = el('section', { className: 'about-card' }, [
+      el('h2', { className: 'about-section-title', text: 'Keyboard Shortcuts' }),
       el('dl', { className: 'shortcut-grid' }, shortcutItems)
     ]);
 
@@ -3945,7 +3934,7 @@
       wordlistsCard,
       languageCard,
       progressCard,
-      artAndShortcutsCard
+      shortcutsCard
     ]));
   }
 
