@@ -2014,7 +2014,7 @@
     }
   }
 
-  function speakText(text, rate = 1.0) {
+  function speakText(text, rate = 1.0, onError) {
     if (!appState.speechAvailable || !text) return;
     try {
       window.speechSynthesis.cancel();
@@ -2026,9 +2026,12 @@
         const preferred = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang && v.lang.startsWith('en'));
         if (preferred) utt.voice = preferred;
       }
+      if (onError) utt.onerror = event => {
+        if (!['canceled', 'interrupted'].includes(event.error)) onError();
+      };
       window.speechSynthesis.speak(utt);
     } catch (_err) {
-      // Fail quietly if TTS engine throws
+      if (onError) onError();
     }
   }
 
@@ -4902,11 +4905,12 @@
    * ------------------------------------------------------------------ */
 
   // Practice rounds stay independent of scheduled reviews and card grades.
-  function startPractice(words = shuffleDeterministic(getFilteredWords().filter(w => getMeta(w).vi), Math.random).slice(0, 5)) {
+  function startPractice(dictation = false, words = shuffleDeterministic(getFilteredWords().filter(w => getMeta(w).vi), Math.random).slice(0, 5)) {
     const dialog = document.getElementById('practice');
     const body = dialog.querySelector('.practice-body');
     const status = dialog.querySelector('h2');
     const misses = [];
+    let skipped = 0;
     let index = 0;
     const button = (text, onClick, primary = false) => el('button', {
       type: 'button', className: primary ? 'btn btn-primary' : 'btn btn-secondary', text, onClick
@@ -4914,6 +4918,7 @@
     const normalize = s => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
     function render() {
+      stopSpeech();
       body.replaceChildren();
       if (!words.length) {
         status.textContent = 'No Vietnamese prompts in this filter';
@@ -4921,10 +4926,13 @@
         return;
       }
       if (index === words.length) {
-        status.textContent = 'Recall · ' + (index - misses.length) + ' / ' + index + ' matched';
+        const scored = index - skipped;
+        status.textContent = (dictation ? 'Dictation' : 'Recall') + ' · ' +
+          (scored ? (scored - misses.length) + ' / ' + scored + ' matched' : 'No attempts');
+        if (skipped) body.append(el('p', { text: skipped + ' skipped without penalty' }));
         body.append('Practice only · Card grades unchanged.');
-        if (misses.length) body.append(button('Retry missed words', () => startPractice(misses), true));
-        body.append(button('New round', () => startPractice()));
+        if (misses.length) body.append(button('Retry missed words', () => startPractice(dictation, misses), true));
+        body.append(button('New round', () => startPractice(dictation)));
         body.querySelector('button').focus();
         return;
       }
@@ -4932,10 +4940,32 @@
       const meta = getMeta(word);
       const [globalExample, localExample] = getSentences(word);
       const example = localExample || globalExample;
-      status.textContent = 'Việt → English · ' + (index + 1) + ' / ' + words.length;
-      const blank = blankSentence(example, word, meta);
-      body.append(el('strong', { lang: 'vi', text: meta.vi + ' (' + meta.pos + ')' }));
-      if (blank.ok) body.append(el('p', { text: blank.text }));
+      status.textContent = (dictation ? 'Dictation' : 'Việt → English') + ' · ' + (index + 1) + ' / ' + words.length;
+      const audioStatus = el('p', { role: 'status', hidden: true });
+      function audioFailed() {
+        audioStatus.hidden = false;
+        audioStatus.textContent = 'Audio unavailable. Check your English voice settings or try typed recall.';
+      }
+      function play(text, rate = 1) {
+        audioStatus.hidden = true;
+        speakText(text, rate, audioFailed);
+      }
+      const audio = el('div', { className: 'practice-actions' }, [
+        button('Listen', () => play(meta.ttsText || word)),
+        button('Slow', () => play(meta.ttsText || word, appState.prefs.slowRate))
+      ]);
+      if (dictation) {
+        if (!appState.speechAvailable) {
+          audioFailed();
+          body.append(audioStatus, button('Start typed recall', () => startPractice(), true));
+          return;
+        }
+        body.append(audio, audioStatus);
+      } else {
+        const blank = blankSentence(example, word, meta);
+        body.append(el('strong', { lang: 'vi', text: meta.vi + ' (' + meta.pos + ')' }));
+        if (blank.ok) body.append(el('p', { text: blank.text }));
+      }
 
       const input = el('input', {
         id: 'practiceAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
@@ -4947,16 +4977,22 @@
       });
       const check = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' });
       const actions = el('div', { className: 'practice-actions' }, [
-        check, hint, button('Show answer', () => reveal(false))
+        check, dictation ? button('Skip', () => {
+          skipped++;
+          index++;
+          render();
+        }) : hint, button('Show answer', () => reveal(false))
       ]);
       const form = el('form', { onSubmit: event => {
         event.preventDefault();
         if (normalize(input.value)) reveal(normalize(input.value) === normalize(word));
-      } }, [el('label', { for: input.id, text: 'Type the English headword · Nhập từ gốc' }), input, actions]);
+      } }, [el('label', { for: input.id, text: dictation ? 'Type what you hear · Nghe và viết' : 'Type the English headword · Nhập từ gốc' }), input, actions]);
       body.append(form);
       input.focus();
+      if (dictation) play(meta.ttsText || word);
 
       function reveal(match) {
+        stopSpeech();
         if (!match) misses.push(word);
         const next = button(index + 1 === words.length ? 'See results' : 'Next', () => {
           index++;
@@ -4970,6 +5006,11 @@
           el('p', { text: meta.collocation })
         );
         if (input.value.trim() && !match) feedback.append(el('p', { text: 'You typed “' + input.value.trim() + '”' }));
+        if (dictation) feedback.append(el('p', { lang: 'vi', text: meta.vi }));
+        if (appState.speechAvailable) {
+          body.append(el('p', { lang: 'vi', text: 'Nghe và nhắc lại từ, sau đó đọc theo cả câu.' }), audio, audioStatus);
+          if (example) body.append(el('p', { text: example }), button('Play sentence', () => play(example)));
+        }
         body.append(next);
         next.focus();
       }
@@ -4981,6 +5022,8 @@
   }
 
   function wireEvents() {
+    document.getElementById('dictationStart').addEventListener('click', () => startPractice(true));
+    document.getElementById('practice').addEventListener('close', stopSpeech);
     document.getElementById('recallStart').addEventListener('click', () => startPractice());
     document.getElementById('practice').addEventListener('keydown', e => e.stopPropagation());
     document.getElementById('streakPill')?.addEventListener('click', openAboutProgress);
