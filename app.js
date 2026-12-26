@@ -4901,7 +4901,88 @@
    * 20. Event Wiring, Cross-Tab Sync & Boot                            *
    * ------------------------------------------------------------------ */
 
+  // Practice rounds stay independent of scheduled reviews and card grades.
+  function startPractice(words = shuffleDeterministic(getFilteredWords().filter(w => getMeta(w).vi), Math.random).slice(0, 5)) {
+    const dialog = document.getElementById('practice');
+    const body = dialog.querySelector('.practice-body');
+    const status = dialog.querySelector('h2');
+    const misses = [];
+    let index = 0;
+    const button = (text, onClick, primary = false) => el('button', {
+      type: 'button', className: primary ? 'btn btn-primary' : 'btn btn-secondary', text, onClick
+    });
+    const normalize = s => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+    function render() {
+      body.replaceChildren();
+      if (!words.length) {
+        status.textContent = 'No Vietnamese prompts in this filter';
+        body.append('Try All words.');
+        return;
+      }
+      if (index === words.length) {
+        status.textContent = 'Recall · ' + (index - misses.length) + ' / ' + index + ' matched';
+        body.append('Practice only · Card grades unchanged.');
+        if (misses.length) body.append(button('Retry missed words', () => startPractice(misses), true));
+        body.append(button('New round', () => startPractice()));
+        body.querySelector('button').focus();
+        return;
+      }
+      const word = words[index];
+      const meta = getMeta(word);
+      const [globalExample, localExample] = getSentences(word);
+      const example = localExample || globalExample;
+      status.textContent = 'Việt → English · ' + (index + 1) + ' / ' + words.length;
+      const blank = blankSentence(example, word, meta);
+      body.append(el('strong', { lang: 'vi', text: meta.vi + ' (' + meta.pos + ')' }));
+      if (blank.ok) body.append(el('p', { text: blank.text }));
+
+      const input = el('input', {
+        id: 'practiceAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
+        autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done'
+      });
+      const hint = button('First letter', () => {
+        hint.textContent = word[0] + '…';
+        input.focus();
+      });
+      const check = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' });
+      const actions = el('div', { className: 'practice-actions' }, [
+        check, hint, button('Show answer', () => reveal(false))
+      ]);
+      const form = el('form', { onSubmit: event => {
+        event.preventDefault();
+        if (normalize(input.value)) reveal(normalize(input.value) === normalize(word));
+      } }, [el('label', { for: input.id, text: 'Type the English headword · Nhập từ gốc' }), input, actions]);
+      body.append(form);
+      input.focus();
+
+      function reveal(match) {
+        if (!match) misses.push(word);
+        const next = button(index + 1 === words.length ? 'See results' : 'Next', () => {
+          index++;
+          render();
+        }, true);
+        const feedback = el('div', { role: 'status' });
+        form.replaceWith(feedback);
+        feedback.append(
+          el('p', { text: match ? 'Matched!' : 'The target word was' }),
+          el('strong', { text: word + ' ' + meta.ipa }),
+          el('p', { text: meta.collocation })
+        );
+        if (input.value.trim() && !match) feedback.append(el('p', { text: 'You typed “' + input.value.trim() + '”' }));
+        body.append(next);
+        next.focus();
+      }
+    }
+
+    stopSpeech();
+    if (!dialog.open) dialog.showModal();
+    render();
+  }
+
   function wireEvents() {
+    document.getElementById('recallStart').addEventListener('click', () => startPractice());
+    document.getElementById('practice').addEventListener('keydown', e => e.stopPropagation());
     document.getElementById('streakPill')?.addEventListener('click', openAboutProgress);
     document.getElementById('searchToggleBtn')?.addEventListener('click', toggleQuickSearch);
     document.getElementById('deckOptionsBtn')?.addEventListener('click', () => toggleDeckOptions());

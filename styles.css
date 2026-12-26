@@ -2485,3 +2485,44 @@ kbd {
     transition: none;
   }
 }
+
+/* Short typed practice rounds */
+.practice-actions, #practice header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+#panelFlashcard > .practice-actions { margin-bottom: 12px; }
+#practice {
+  margin: auto;
+  background: var(--bg-surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  width: min(92vw, 32rem);
+  padding: clamp(16px, 4vw, 28px);
+  overflow-wrap: anywhere;
+}
+#practice::backdrop { background: rgb(0 0 0 / 52%); }
+#practice header { justify-content: space-between; margin-bottom: 20px; }
+#practice h2 { font-size: 1rem; color: var(--accent-ink); }
+.practice-body, .practice-body form, .practice-body [role=status] {
+  display: grid;
+  gap: 14px;
+  line-height: 1.5;
+}
+.practice-body strong { font-size: 1.35rem; }
+#practiceAnswer {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  font: inherit;
+  font-size: 1rem;
+  background: var(--bg-inset);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
