@@ -1440,6 +1440,14 @@
     resetTimer: null,
     voices: [],
     speechAvailable: false,
+    speechUnlocked: false,
+    activeUtterance: null,
+    speechTimer: null,
+    speechWatchdog: null,
+    speechSeq: 0,
+    speechAvoidVoiceProp: false,
+    speechActiveBtn: null,
+    lastAudioTriggerBtn: null,
     toastTimer: null,
     deferredInstallPrompt: null,
     swReady: false,
@@ -2077,60 +2085,310 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 12. Speech Synthesis (Null-Safe + ttsText + Rate Control)          *
+   * 12. Speech Synthesis (iOS/WebKit-Safe + ttsText + Rate Control)    *
    * ------------------------------------------------------------------ */
 
+  const NOVELTY_VOICE_NAMES = [
+    'albert', 'bad news', 'bahh', 'bells', 'boing', 'bubbles', 'cellos', 'eddy',
+    'flo', 'good news', 'grandma', 'grandpa', 'jester', 'junior', 'kathy',
+    'organ', 'ralph', 'reed', 'rocko', 'sandy', 'shelley', 'superstar',
+    'trinoids', 'whisper', 'wobble', 'zarvox'
+  ];
+  const IOS_UNREACHABLE_VOICE_TOKENS = ['enhanced', 'premium', 'siri'];
+  const IOS_PREFERRED_VOICE_NAMES = ['samantha', 'karen', 'daniel', 'moira', 'tessa', 'rishi', 'aaron', 'nicky'];
+
+  function matchesVoiceToken(label, tokens) {
+    const lower = String(label || '').toLowerCase();
+    for (let i = 0; i < tokens.length; i++) {
+      if (lower.includes(tokens[i])) return true;
+    }
+    return false;
+  }
+
+  function isWebKitSpeechEngine() {
+    if (isIosDevice()) return true;
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua);
+  }
+
+  function clearSpeechUiAndTimers() {
+    if (appState.speechTimer) {
+      clearTimeout(appState.speechTimer);
+      appState.speechTimer = null;
+    }
+    if (appState.speechWatchdog) {
+      clearTimeout(appState.speechWatchdog);
+      appState.speechWatchdog = null;
+    }
+    if (appState.speechActiveBtn) {
+      appState.speechActiveBtn.classList.remove('is-speaking');
+      appState.speechActiveBtn = null;
+    }
+  }
+
+  function setSpeakingButton(btn) {
+    if (appState.speechActiveBtn && appState.speechActiveBtn !== btn) {
+      appState.speechActiveBtn.classList.remove('is-speaking');
+    }
+    appState.speechActiveBtn = btn || null;
+    if (btn && btn.isConnected) {
+      btn.classList.add('is-speaking');
+    }
+  }
+
+  function refreshSpeechVoices() {
+    if (!appState.speechAvailable) return [];
+    try {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length > 0) {
+        appState.voices = list;
+      }
+      return appState.voices;
+    } catch (_err) {
+      return appState.voices || [];
+    }
+  }
+
+  function pickPreferredVoice(targetLang) {
+    if (appState.speechAvoidVoiceProp) return null;
+    const voices = (appState.voices && appState.voices.length > 0) ? appState.voices : refreshSpeechVoices();
+    if (!voices || voices.length === 0) return null;
+
+    const normLang = String(targetLang || 'en-US').replace(/_/g, '-').toLowerCase();
+    const baseLang = normLang.split('-')[0];
+    const ios = isIosDevice();
+
+    const cleanVoices = voices.filter(v => {
+      if (!v || !v.lang) return false;
+      const label = `${v.name || ''} ${v.voiceURI || ''}`;
+      if (matchesVoiceToken(label, NOVELTY_VOICE_NAMES)) return false;
+      if (ios) {
+        if (v.localService === false) return false;
+        if (matchesVoiceToken(label, IOS_UNREACHABLE_VOICE_TOKENS)) return false;
+      }
+      return true;
+    });
+
+    const norm = v => String(v.lang || '').replace(/_/g, '-').toLowerCase();
+    const exact = cleanVoices.filter(v => norm(v) === normLang);
+    const sameBase = cleanVoices.filter(v => norm(v).startsWith(`${baseLang}-`) || norm(v) === baseLang);
+
+    if (ios) {
+      // On iOS Safari & Chrome (WKWebView), pre-installed Compact voices like Samantha are reliable;
+      // if none match cleanly, return null so AVSpeechSynthesizer resolves utt.lang natively.
+      for (let i = 0; i < IOS_PREFERRED_VOICE_NAMES.length; i++) {
+        const wanted = IOS_PREFERRED_VOICE_NAMES[i];
+        const hit = exact.find(v => String(v.name || '').toLowerCase().includes(wanted));
+        if (hit) return hit;
+      }
+      const defExact = exact.find(v => v.default);
+      if (defExact) return defExact;
+      if (exact.length > 0) return exact[0];
+      for (let i = 0; i < IOS_PREFERRED_VOICE_NAMES.length; i++) {
+        const wanted = IOS_PREFERRED_VOICE_NAMES[i];
+        const hit = sameBase.find(v => String(v.name || '').toLowerCase().includes(wanted));
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    return exact.find(v => v.default && v.localService !== false)
+      || exact.find(v => v.default)
+      || exact.find(v => v.localService !== false)
+      || exact[0]
+      || sameBase.find(v => v.default)
+      || sameBase.find(v => v.localService !== false)
+      || sameBase[0]
+      || null;
+  }
+
   function initSpeech() {
-    appState.speechAvailable = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+    appState.speechAvailable = typeof window !== 'undefined'
+      && Boolean(window.speechSynthesis && typeof window.speechSynthesis.speak === 'function')
+      && typeof window.SpeechSynthesisUtterance !== 'undefined';
     if (!appState.speechAvailable) return;
     const loadVoices = () => {
-      try {
-        appState.voices = window.speechSynthesis.getVoices() || [];
-      } catch (_err) {
-        appState.voices = [];
-      }
+      refreshSpeechVoices();
     };
     loadVoices();
     try {
-      window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+      if (typeof window.speechSynthesis.addEventListener === 'function') {
+        window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+      } else {
+        window.speechSynthesis.onvoiceschanged = loadVoices;
+      }
     } catch (_err) {
       // Older engines may lack addEventListener on speechSynthesis
+    }
+    try {
+      window.addEventListener('pagehide', stopSpeech);
+    } catch (_err) {
+      // Ignore listener errors
     }
   }
 
   function stopSpeech() {
+    appState.speechSeq += 1;
+    clearSpeechUiAndTimers();
+    appState.activeUtterance = null;
     if (!appState.speechAvailable) return;
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      // Avoid calling cancel() when already idle: on iOS WebKit (Safari & Chrome on iPhone),
+      // an unnecessary cancel() can asynchronously swallow a subsequent speak() call.
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
     } catch (_err) {
       // Ignore cancel errors
     }
   }
 
-  function speakText(text, rate = 1.0, onError) {
-    if (!appState.speechAvailable || !text) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utt = new SpeechSynthesisUtterance(String(text));
-      utt.lang = appState.prefs.voiceLang || 'en-US';
-      utt.rate = clamp(rate, 0.7, 1.2);
-      const voices = appState.voices;
-      if (voices && voices.length > 0) {
-        const preferred = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang && v.lang.startsWith('en'));
-        if (preferred) utt.voice = preferred;
+  function speakText(text, rate = 1.0, onError, opts = {}) {
+    const triggerBtn = (opts && opts.triggerBtn) || appState.lastAudioTriggerBtn || null;
+    appState.lastAudioTriggerBtn = null;
+    const cleanText = text ? String(text).trim() : '';
+    if (!appState.speechAvailable || !cleanText) return;
+
+    const synth = window.speechSynthesis;
+    const seq = ++appState.speechSeq;
+    clearSpeechUiAndTimers();
+    appState.activeUtterance = null;
+
+    const targetLang = appState.prefs.voiceLang || 'en-US';
+    const clampedRate = clamp(rate, 0.7, 1.2);
+    const isAuto = Boolean(opts && opts.auto);
+
+    const handleFailure = errCode => {
+      if (seq !== appState.speechSeq) return;
+      if (typeof onError === 'function') {
+        onError(errCode);
+      } else if (!isAuto) {
+        showToast(
+          isIosDevice()
+            ? 'Audio could not play — check iPhone Silent Mode and volume.'
+            : 'Audio playback failed in this browser.'
+        );
       }
-      if (onError) utt.onerror = event => {
-        if (!['canceled', 'interrupted'].includes(event.error)) onError();
-      };
-      window.speechSynthesis.speak(utt);
+    };
+
+    const dispatchSpeak = (allowVoice, isRetry) => {
+      if (seq !== appState.speechSeq) return;
+      try {
+        const utt = new SpeechSynthesisUtterance(cleanText);
+        utt.lang = targetLang;
+        utt.rate = clampedRate;
+        utt.pitch = 1.0;
+        utt.volume = 1.0;
+
+        const chosenVoice = allowVoice ? pickPreferredVoice(targetLang) : null;
+        if (chosenVoice) {
+          utt.voice = chosenVoice;
+        }
+
+        let started = false;
+        let settled = false;
+        // Retain a strong reference while active so WebKit does not GC the utterance before events fire.
+        appState.activeUtterance = utt;
+
+        utt.onstart = () => {
+          if (seq !== appState.speechSeq) return;
+          started = true;
+          appState.speechUnlocked = true;
+          if (appState.speechWatchdog) {
+            clearTimeout(appState.speechWatchdog);
+            appState.speechWatchdog = null;
+          }
+          setSpeakingButton(triggerBtn);
+        };
+
+        utt.onend = () => {
+          if (seq !== appState.speechSeq) return;
+          settled = true;
+          clearSpeechUiAndTimers();
+          if (appState.activeUtterance === utt) appState.activeUtterance = null;
+        };
+
+        utt.onerror = event => {
+          if (seq !== appState.speechSeq) return;
+          settled = true;
+          clearSpeechUiAndTimers();
+          if (appState.activeUtterance === utt) appState.activeUtterance = null;
+          const errCode = String((event && event.error) || '').toLowerCase();
+          if (errCode === 'canceled' || errCode === 'interrupted') return;
+          if (isAuto && (errCode === 'not-allowed' || errCode === 'audio-busy')) return;
+          // If an explicit voice object failed (common in iOS WKWebView), retry once using utt.lang only.
+          if (!isRetry && chosenVoice) {
+            appState.speechAvoidVoiceProp = true;
+            dispatchSpeak(false, true);
+            return;
+          }
+          handleFailure(errCode);
+        };
+
+        // If an explicitly assigned voice silently stalls without firing onstart/onerror on iOS WebKit,
+        // fall back automatically to native lang-only voice resolution.
+        if (chosenVoice && !isRetry) {
+          appState.speechWatchdog = setTimeout(() => {
+            appState.speechWatchdog = null;
+            if (seq !== appState.speechSeq || started || settled) return;
+            if (synth.speaking) return;
+            appState.speechAvoidVoiceProp = true;
+            try {
+              if (synth.pending) synth.cancel();
+            } catch (_err) {
+              // Ignore cancel errors during fallback
+            }
+            dispatchSpeak(false, true);
+          }, 650);
+        }
+
+        if (synth.paused) {
+          try {
+            synth.resume();
+          } catch (_err) {
+            // Ignore resume errors
+          }
+        }
+        synth.speak(utt);
+        if (synth.paused) {
+          try {
+            synth.resume();
+          } catch (_err) {
+            // Ignore post-speak resume errors
+          }
+        }
+      } catch (_err) {
+        clearSpeechUiAndTimers();
+        appState.activeUtterance = null;
+        handleFailure('exception');
+      }
+    };
+
+    try {
+      const wasBusy = Boolean(synth.speaking || synth.pending);
+      if (wasBusy) {
+        synth.cancel();
+        if (isWebKitSpeechEngine()) {
+          // Give WebKit's async cancel() a brief gap so it does not wipe out the newly queued utterance.
+          appState.speechTimer = setTimeout(() => {
+            appState.speechTimer = null;
+            dispatchSpeak(true, false);
+          }, 60);
+          return;
+        }
+      }
+      dispatchSpeak(true, false);
     } catch (_err) {
-      if (onError) onError();
+      clearSpeechUiAndTimers();
+      handleFailure('exception');
     }
   }
 
-  function speakWord(word, slow = false) {
+  function speakWord(word, slow = false, onError, opts) {
     const meta = getMeta(word);
-    speakText(meta.ttsText || word, slow ? appState.prefs.slowRate : 1.0);
+    speakText(meta.ttsText || word, slow ? appState.prefs.slowRate : 1.0, onError, opts);
   }
 
   function createSpeakerSvg() {
@@ -2157,7 +2415,7 @@
     return svg;
   }
 
-  function createAudioBtn(label, onClick, small = false, ariaLabel = null, withIcon = true) {
+  function createAudioBtn(label, handler, small = false, ariaLabel = null, withIcon = true) {
     const available = appState.speechAvailable;
     const accessible = ariaLabel || label;
     const children = available
@@ -2169,7 +2427,14 @@
       disabled: !available,
       title: available ? accessible : 'Audio unavailable in this browser',
       'aria-label': available ? accessible : 'Audio unavailable',
-      onClick
+      onClick: e => {
+        appState.lastAudioTriggerBtn = e && e.currentTarget ? e.currentTarget : null;
+        try {
+          if (typeof handler === 'function') handler(e);
+        } finally {
+          appState.lastAudioTriggerBtn = null;
+        }
+      }
     }, children);
   }
 
@@ -3090,7 +3355,7 @@
     mount.replaceChildren(node);
     if (dictation && !appState.clozeAnswered && appState.speechAvailable && appState.clozeDictationSpokenWord !== word) {
       appState.clozeDictationSpokenWord = word;
-      speakText(meta.ttsText || word, 1.0, onAudioFail);
+      speakText(meta.ttsText || word, 1.0, onAudioFail, { auto: true });
     }
   }
 
@@ -3379,7 +3644,7 @@
     appState.clozeChosen = opt;
     const isCorrect = opt === appState.clozeWord;
     if (appState.prefs.quizAutoTts && appState.clozePromptObj && appState.clozePromptObj.rawSentence) {
-      speakText(appState.clozePromptObj.rawSentence, 1.0);
+      speakText(appState.clozePromptObj.rawSentence, 1.0, null, { auto: true });
     }
     announce(isCorrect ? 'Correct answer.' : `Target word: ${appState.clozeWord}.`);
     renderCloze();
@@ -3850,7 +4115,7 @@
           sp.clozeAnswered = true;
           sp.clozeChosen = opt;
           if (appState.prefs.quizAutoTts && sp.clozePromptObj && sp.clozePromptObj.rawSentence) {
-            speakText(sp.clozePromptObj.rawSentence, 1.0);
+            speakText(sp.clozePromptObj.rawSentence, 1.0, null, { auto: true });
           }
           announce(opt === word ? 'Correct answer.' : `Incorrect. The correct answer is ${word}.`);
           renderSprint();
@@ -5037,7 +5302,7 @@
               sp.clozeAnswered = true;
               sp.clozeChosen = sp.clozeOptions[idx];
               if (appState.prefs.quizAutoTts && sp.clozePromptObj && sp.clozePromptObj.rawSentence) {
-                speakText(sp.clozePromptObj.rawSentence, 1.0);
+                speakText(sp.clozePromptObj.rawSentence, 1.0, null, { auto: true });
               }
               announce(sp.clozeChosen === item.word ? 'Correct answer.' : `Incorrect. The correct answer is ${item.word}.`);
               renderSprint();
