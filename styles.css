@@ -2486,6 +2486,22 @@ kbd {
   }
 }
 
+.typed-answer {
+  display: grid;
+  gap: 10px;
+  margin-block: 14px;
+}
+.typed-answer input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  font-size: 1rem;
+  color: var(--ink);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
 /* Short typed practice rounds */
 .practice-actions, #practice header {
   display: flex;
@@ -2495,7 +2511,6 @@ kbd {
   justify-content: center;
 }
 
-#panelFlashcard > .practice-actions { margin-bottom: 12px; }
 #practice {
   margin: auto;
   background: var(--bg-surface);
@@ -2509,20 +2524,9 @@ kbd {
 #practice::backdrop { background: rgb(0 0 0 / 52%); }
 #practice header { justify-content: space-between; margin-bottom: 20px; }
 #practice h2 { font-size: 1rem; color: var(--accent-ink); }
-.practice-body, .practice-body form, .practice-body [role=status] {
+.practice-body, .practice-body [role=status] {
   display: grid;
   gap: 14px;
   line-height: 1.5;
 }
 .practice-body strong { font-size: 1.35rem; }
-#practiceAnswer {
-  width: 100%;
-  min-width: 0;
-  padding: 12px;
-  font: inherit;
-  font-size: 1rem;
-  background: var(--bg-inset);
-  color: var(--ink);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-}
