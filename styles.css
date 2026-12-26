@@ -1962,12 +1962,6 @@ mark.hl {
   color: var(--accent-ink);
 }
 
-.about-divider {
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: 4px 0;
-}
-
 .about-wordlists-head {
   display: flex;
   align-items: center;
