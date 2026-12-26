@@ -2015,7 +2015,7 @@
     }
   }
 
-  function speakText(text, rate = 1.0) {
+  function speakText(text, rate = 1.0, onError) {
     if (!appState.speechAvailable || !text) return;
     try {
       window.speechSynthesis.cancel();
@@ -2027,9 +2027,12 @@
         const preferred = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang && v.lang.startsWith('en'));
         if (preferred) utt.voice = preferred;
       }
+      if (onError) utt.onerror = event => {
+        if (!['canceled', 'interrupted'].includes(event.error)) onError();
+      };
       window.speechSynthesis.speak(utt);
     } catch (_err) {
-      // Fail quietly if TTS engine throws
+      if (onError) onError();
     }
   }
 
@@ -4956,7 +4959,147 @@
    * 20. Event Wiring, Cross-Tab Sync & Boot                            *
    * ------------------------------------------------------------------ */
 
+  // Practice rounds stay independent of scheduled reviews and card grades.
+  function startDictation(words = shuffleDeterministic(getFilteredWords(), Math.random).slice(0, 5)) {
+    const dialog = document.getElementById('practice');
+    const body = dialog?.querySelector('.practice-body');
+    const status = dialog?.querySelector('h2');
+    if (!dialog || !body || !status) return;
+    const misses = [];
+    let skipped = 0;
+    let index = 0;
+    const button = (text, onClick, primary = false) => el('button', {
+      type: 'button', className: primary ? 'btn btn-primary' : 'btn btn-secondary', text, onClick
+    });
+
+    function render() {
+      stopSpeech();
+      body.replaceChildren();
+      if (!words.length) {
+        status.textContent = 'No words in this filter';
+        body.append(el('p', { className: 'practice-note', text: 'Switch to All cards or another deck filter to practice dictation.' }));
+        return;
+      }
+      if (index === words.length) {
+        const scored = index - skipped;
+        status.textContent = 'Dictation · ' +
+          (scored ? (scored - misses.length) + ' / ' + scored + ' matched' : 'No attempts');
+        if (skipped) body.append(el('p', { className: 'practice-note', text: skipped + ' skipped without penalty' }));
+        body.append(el('p', { className: 'practice-note', text: 'Practice only · Card grades unchanged.' }));
+        const doneActions = [];
+        if (misses.length) doneActions.push(button('Retry missed words', () => startDictation(misses), true));
+        doneActions.push(button('New round', () => startDictation()));
+        body.append(el('div', { className: 'practice-actions' }, doneActions));
+        body.querySelector('button')?.focus();
+        return;
+      }
+      const word = words[index];
+      const meta = getMeta(word);
+      const pack = getActiveLangPack(word);
+      const [globalExample] = getSentences(word);
+      const example = (pack.themeId !== 'global' && pack.sentence) ? pack.sentence : globalExample;
+      status.textContent = 'Dictation · ' + (index + 1) + ' / ' + words.length;
+      const audioStatus = el('p', { role: 'status', className: 'practice-note', hidden: true });
+      function audioFailed() {
+        audioStatus.hidden = false;
+        audioStatus.textContent = 'Audio unavailable. Check your English voice settings or try Context Quiz.';
+      }
+      function play(text, rate = 1) {
+        audioStatus.hidden = true;
+        speakText(text, rate, audioFailed);
+      }
+      const audio = el('div', { className: 'practice-actions' }, [
+        button('Listen', () => play(meta.ttsText || word)),
+        button('Slow', () => play(meta.ttsText || word, appState.prefs.slowRate))
+      ]);
+      if (!appState.speechAvailable) {
+        audioFailed();
+        body.append(audioStatus, button('Open Context Quiz', () => {
+          dialog.close();
+          setMode('cloze');
+        }, true));
+        return;
+      }
+      body.append(audio, audioStatus);
+
+      const input = el('input', {
+        id: 'practiceAnswer', required: true, autocomplete: 'off', spellcheck: 'false',
+        autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done'
+      });
+      const check = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' });
+      const actions = el('div', { className: 'practice-actions' }, [
+        check, button('Skip', () => {
+          skipped++;
+          index++;
+          render();
+        }), button('Show answer', () => reveal(false))
+      ]);
+      const form = el('form', { className: 'typed-answer', onSubmit: event => {
+        event.preventDefault();
+        const trimmed = input.value.trim();
+        if (normalizeAnswer(trimmed)) {
+          reveal(normalizeAnswer(trimmed) === normalizeAnswer(word));
+        }
+      } }, [el('label', { for: input.id, text: 'Type what you hear' }), input, actions]);
+      body.append(form);
+      input.focus();
+      play(meta.ttsText || word);
+
+      function reveal(match) {
+        stopSpeech();
+        if (!match) misses.push(word);
+        const next = button(index + 1 === words.length ? 'See results' : 'Next', () => {
+          index++;
+          render();
+        }, true);
+        const feedback = el('div', { role: 'status' });
+        form.replaceWith(feedback);
+        const headChildren = [document.createTextNode(word)];
+        if (meta.ipa) {
+          headChildren.push(document.createTextNode(' '), el('span', { className: 'practice-ipa', text: meta.ipa }));
+        }
+        feedback.append(
+          el('p', { className: 'practice-verdict ' + (match ? 'is-ok' : 'is-bad'), text: match ? 'Matched!' : 'The target word was' }),
+          el('strong', { className: 'practice-word-head' }, headChildren)
+        );
+        if (meta.collocation) feedback.append(el('p', { className: 'practice-colloc', text: meta.collocation }));
+        if (input.value.trim() && !match) {
+          feedback.append(el('p', { className: 'typed-user-answer', text: 'You typed “' + input.value.trim() + '”' }));
+        }
+        if (pack.themeId !== 'global' && pack.hasPack && pack.gloss && appState.prefs.viMode !== 'off') {
+          feedback.append(el('p', { className: 'practice-gloss', lang: pack.langAttr, text: pack.gloss }));
+          if (pack.tip) {
+            feedback.append(el('p', { className: 'practice-tip', lang: pack.langAttr, text: pack.tip }));
+          }
+        }
+        body.append(
+          el('p', { className: 'practice-echo-cue', text: 'Listen and repeat the word aloud, then shadow the full sentence.' }),
+          audio,
+          audioStatus
+        );
+        if (example) {
+          body.append(
+            el('p', { className: 'practice-example', text: example }),
+            el('div', { className: 'practice-actions' }, [button('Play sentence', () => play(example))])
+          );
+        }
+        body.append(next);
+        next.focus();
+      }
+    }
+
+    if (!dialog.open) dialog.showModal();
+    render();
+  }
+
   function wireEvents() {
+    document.getElementById('dictationStart')?.addEventListener('click', () => startDictation());
+    const practiceDlg = document.getElementById('practice');
+    practiceDlg?.addEventListener('close', () => {
+      stopSpeech();
+      document.getElementById('dictationStart')?.focus();
+    });
+    practiceDlg?.addEventListener('keydown', e => e.stopPropagation());
     document.getElementById('quizFormat')?.addEventListener('change', () => {
       renderCloze();
       document.getElementById('quizAnswer')?.focus();
