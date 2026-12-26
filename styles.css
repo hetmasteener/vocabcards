@@ -489,7 +489,8 @@ button {
 
 .toolbar.is-search-only .filter-row,
 .toolbar.is-search-only .deck-options-btn,
-.toolbar.is-search-only .deck-options-tray {
+.toolbar.is-search-only .deck-options-tray,
+.toolbar.is-search-only .active-deck-row {
   display: none;
 }
 
@@ -690,12 +691,81 @@ button {
   transform: rotate(180deg);
 }
 
+.active-deck-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.active-deck-chip {
+  min-height: 36px;
+  padding: 4px 10px 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial), filter var(--dur-fast) var(--ease-editorial);
+}
+
+.active-deck-chip:hover {
+  filter: brightness(0.96);
+}
+
+.active-deck-close {
+  font-size: 1rem;
+  line-height: 1;
+  font-weight: 700;
+}
+
 .deck-options-tray {
   padding: 10px 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.deck-wordlist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.deck-select-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.deck-select {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 500;
+  flex: 1 1 220px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .deck-options-group {
@@ -1903,6 +1973,145 @@ mark.hl {
   margin: 4px 0;
 }
 
+.about-wordlists-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wordlist-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wordlist-card {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wordlist-card[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+}
+
+.wordlist-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.exam-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--tone-neu);
+  background: var(--tone-neu-soft);
+  color: var(--tone-neu-ink);
+}
+
+.exam-badge[data-exam="GRE"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.exam-badge[data-exam="TOEFL"] {
+  border-color: var(--tone-pos);
+  background: var(--tone-pos-soft);
+  color: var(--tone-pos-ink);
+}
+
+.wordlist-coverage {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wordlist-active-tag {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.wordlist-card-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.04rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.wordlist-card-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.52;
+  color: var(--ink);
+}
+
+.wordlist-card-method {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.wordlist-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.wordlist-source {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.wordlist-source-link {
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.wordlist-source-link:hover {
+  color: var(--ink);
+}
+
+.wordlist-study-btn {
+  flex-shrink: 0;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
@@ -2241,13 +2450,27 @@ kbd {
 
   .filter-pill,
   .btn-sm,
-  .audio-btn-sm {
+  .audio-btn-sm,
+  .active-deck-chip {
     min-height: 44px;
     min-width: 44px;
     padding: 6px 12px;
   }
 
+  .deck-wordlist-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .deck-select,
   .setting-select {
+    flex: 0 0 auto;
+    min-height: 44px;
+    width: 100%;
+  }
+
+  .wordlist-study-btn {
     width: 100%;
   }
 
