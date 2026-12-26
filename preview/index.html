@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="description" content="Advanced C1/C2, GRE, and IELTS vocabulary trainer with adaptive spaced repetition, context quizzes, 10-word sprints, relatable examples, and multi-language cultural theme packs.">
+  <meta name="description" content="Advanced C1/C2, GRE, TOEFL, and IELTS vocabulary trainer with adaptive spaced repetition, context quizzes, 10-word sprints, relatable examples, and multi-language cultural theme packs.">
   <meta name="color-scheme" content="light dark">
   <title>vocabcards — Advanced English Vocabulary</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Crect x='3' y='4' width='16' height='20' rx='2.5' fill='%23F7F4EC' stroke='%2318181B' stroke-width='1.8'/%3E%3Crect x='10' y='6' width='15' height='18' rx='2.5' fill='%23FFFDF8' stroke='%23C2410C' stroke-width='1.8'/%3E%3Cpath d='M14 11h7M14 15h4.5' stroke='%23C2410C' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='19.5' r='1.7' fill='%2315803D'/%3E%3C/svg%3E">
@@ -16,6 +16,7 @@
   <script src="sentences.js" defer></script>
   <script src="enrichments.js" defer></script>
   <script src="theme_packs.js" defer></script>
+  <script src="wordlists.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -114,7 +115,20 @@
         </div>
       </div>
 
+      <div class="active-deck-row" id="activeDeckRow" hidden>
+        <button type="button" class="active-deck-chip" id="activeDeckChip" aria-label="Clear exam deck filter and show all words">
+          <span id="activeDeckChipText">Deck: All Words</span>
+          <span class="active-deck-close" aria-hidden="true">×</span>
+        </button>
+      </div>
+
       <div class="deck-options-tray" id="deckOptionsTray" hidden>
+        <div class="deck-wordlist-row" id="wordlistSelectWrap" hidden>
+          <label for="wordlistSelect" class="deck-select-label">Exam deck</label>
+          <select id="wordlistSelect" class="deck-select">
+            <option value="all">All Words (1,263)</option>
+          </select>
+        </div>
         <div class="deck-options-group">
           <button type="button" class="subtle-btn" id="orderToggleBtn" aria-label="Toggle word order between Mixed and alphabetical">
             Word order: Mixed (avoids look-alikes)
