@@ -2833,15 +2833,30 @@
   }
 
   function isTypedQuiz() {
-    return document.getElementById('quizFormat').value === 'type';
+    return document.getElementById('quizFormat')?.value === 'type';
   }
 
   function normalizeAnswer(value) {
-    return value.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (typeof value !== 'string') return '';
+    return foldVi(value.replace(/[’‘`]/g, "'")).trim().replace(/\s+/g, ' ');
+  }
+
+  function isAcceptedTypedAnswer(rawValue, word, meta) {
+    const answer = normalizeAnswer(rawValue);
+    if (!answer) return false;
+    if (answer === normalizeAnswer(word)) return true;
+    const candidates = getCandidateForms(word, meta);
+    for (let i = 0; i < candidates.length; i++) {
+      if (answer === normalizeAnswer(candidates[i])) return true;
+    }
+    return false;
   }
 
   function renderCloze() {
-    document.getElementById('quizFormat').disabled = appState.clozeAnswered && !appState.deckComplete && appState.queue.length > 0;
+    const fmtEl = document.getElementById('quizFormat');
+    if (fmtEl) {
+      fmtEl.disabled = appState.clozeAnswered && !appState.deckComplete && appState.queue.length > 0;
+    }
     appState.renderSeq += 1;
     const mount = document.getElementById('clozeMount');
     const counter = document.getElementById('clozeCounter');
@@ -3046,10 +3061,12 @@
       });
       bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
         e.preventDefault();
-        const answer = normalizeAnswer(input.value);
-        if (answer) ctx.onPick(answer === normalizeAnswer(word) ? word : input.value.trim());
+        const trimmed = input.value.trim();
+        if (normalizeAnswer(trimmed)) {
+          ctx.onPick(isAcceptedTypedAnswer(trimmed, word, meta) ? word : trimmed);
+        }
       } }, [
-        el('label', { for: input.id, text: 'Type the English headword' }),
+        el('label', { for: input.id, text: 'Type the missing English word' }),
         input,
         el('div', { className: 'hint-actions' }, [
           el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' }),
@@ -3104,7 +3121,7 @@
       ];
 
       if (ctx.typed && !isCorrect && ctx.chosen) {
-        fbChildren.push(el('p', { text: 'You typed “' + ctx.chosen + '”' }));
+        fbChildren.push(el('p', { className: 'typed-user-answer', text: 'You typed “' + ctx.chosen + '”' }));
       }
       if (!ctx.typed && !isCorrect && ctx.chosen) {
         const chosenMeta = getMeta(ctx.chosen);
@@ -3221,6 +3238,9 @@
       appState.clozePromptObj = null;
     }
     renderCloze();
+    if (isTypedQuiz() && !appState.deckComplete) {
+      document.getElementById('quizAnswer')?.focus();
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -4942,8 +4962,9 @@
   // Practice rounds stay independent of scheduled reviews and card grades.
   function startDictation(words = shuffleDeterministic(getFilteredWords(), Math.random).slice(0, 5)) {
     const dialog = document.getElementById('practice');
-    const body = dialog.querySelector('.practice-body');
-    const status = dialog.querySelector('h2');
+    const body = dialog?.querySelector('.practice-body');
+    const status = dialog?.querySelector('h2');
+    if (!dialog || !body || !status) return;
     const misses = [];
     let skipped = 0;
     let index = 0;
@@ -4956,26 +4977,29 @@
       body.replaceChildren();
       if (!words.length) {
         status.textContent = 'No words in this filter';
-        body.append('Try All words.');
+        body.append(el('p', { className: 'practice-note', text: 'Switch to All cards or another deck filter to practice dictation.' }));
         return;
       }
       if (index === words.length) {
         const scored = index - skipped;
         status.textContent = 'Dictation · ' +
           (scored ? (scored - misses.length) + ' / ' + scored + ' matched' : 'No attempts');
-        if (skipped) body.append(el('p', { text: skipped + ' skipped without penalty' }));
-        body.append('Practice only · Card grades unchanged.');
-        if (misses.length) body.append(button('Retry missed words', () => startDictation(misses), true));
-        body.append(button('New round', () => startDictation()));
-        body.querySelector('button').focus();
+        if (skipped) body.append(el('p', { className: 'practice-note', text: skipped + ' skipped without penalty' }));
+        body.append(el('p', { className: 'practice-note', text: 'Practice only · Card grades unchanged.' }));
+        const doneActions = [];
+        if (misses.length) doneActions.push(button('Retry missed words', () => startDictation(misses), true));
+        doneActions.push(button('New round', () => startDictation()));
+        body.append(el('div', { className: 'practice-actions' }, doneActions));
+        body.querySelector('button')?.focus();
         return;
       }
       const word = words[index];
       const meta = getMeta(word);
-      const [globalExample, localExample] = getSentences(word);
-      const example = localExample || globalExample;
+      const pack = getActiveLangPack(word);
+      const [globalExample] = getSentences(word);
+      const example = (pack.themeId !== 'global' && pack.sentence) ? pack.sentence : globalExample;
       status.textContent = 'Dictation · ' + (index + 1) + ' / ' + words.length;
-      const audioStatus = el('p', { role: 'status', hidden: true });
+      const audioStatus = el('p', { role: 'status', className: 'practice-note', hidden: true });
       function audioFailed() {
         audioStatus.hidden = false;
         audioStatus.textContent = 'Audio unavailable. Check your English voice settings or try Context Quiz.';
@@ -5012,8 +5036,11 @@
       ]);
       const form = el('form', { className: 'typed-answer', onSubmit: event => {
         event.preventDefault();
-        if (normalizeAnswer(input.value)) reveal(normalizeAnswer(input.value) === normalizeAnswer(word));
-      } }, [el('label', { for: input.id, text: 'Type what you hear · Nghe và viết' }), input, actions]);
+        const trimmed = input.value.trim();
+        if (normalizeAnswer(trimmed)) {
+          reveal(normalizeAnswer(trimmed) === normalizeAnswer(word));
+        }
+      } }, [el('label', { for: input.id, text: 'Type what you hear' }), input, actions]);
       body.append(form);
       input.focus();
       play(meta.ttsText || word);
@@ -5027,15 +5054,35 @@
         }, true);
         const feedback = el('div', { role: 'status' });
         form.replaceWith(feedback);
+        const headChildren = [document.createTextNode(word)];
+        if (meta.ipa) {
+          headChildren.push(document.createTextNode(' '), el('span', { className: 'practice-ipa', text: meta.ipa }));
+        }
         feedback.append(
-          el('p', { text: match ? 'Matched!' : 'The target word was' }),
-          el('strong', { text: word + ' ' + meta.ipa }),
-          el('p', { text: meta.collocation })
+          el('p', { className: 'practice-verdict ' + (match ? 'is-ok' : 'is-bad'), text: match ? 'Matched!' : 'The target word was' }),
+          el('strong', { className: 'practice-word-head' }, headChildren)
         );
-        if (input.value.trim() && !match) feedback.append(el('p', { text: 'You typed “' + input.value.trim() + '”' }));
-        feedback.append(el('p', { lang: 'vi', text: meta.vi }));
-        body.append(el('p', { lang: 'vi', text: 'Nghe và nhắc lại từ, sau đó đọc theo cả câu.' }), audio, audioStatus);
-        if (example) body.append(el('p', { text: example }), button('Play sentence', () => play(example)));
+        if (meta.collocation) feedback.append(el('p', { className: 'practice-colloc', text: meta.collocation }));
+        if (input.value.trim() && !match) {
+          feedback.append(el('p', { className: 'typed-user-answer', text: 'You typed “' + input.value.trim() + '”' }));
+        }
+        if (pack.themeId !== 'global' && pack.hasPack && pack.gloss && appState.prefs.viMode !== 'off') {
+          feedback.append(el('p', { className: 'practice-gloss', lang: pack.langAttr, text: pack.gloss }));
+          if (pack.tip) {
+            feedback.append(el('p', { className: 'practice-tip', lang: pack.langAttr, text: pack.tip }));
+          }
+        }
+        body.append(
+          el('p', { className: 'practice-echo-cue', text: 'Listen and repeat the word aloud, then shadow the full sentence.' }),
+          audio,
+          audioStatus
+        );
+        if (example) {
+          body.append(
+            el('p', { className: 'practice-example', text: example }),
+            el('div', { className: 'practice-actions' }, [button('Play sentence', () => play(example))])
+          );
+        }
         body.append(next);
         next.focus();
       }
@@ -5046,10 +5093,14 @@
   }
 
   function wireEvents() {
-    document.getElementById('dictationStart').addEventListener('click', () => startDictation());
-    document.getElementById('practice').addEventListener('close', stopSpeech);
-    document.getElementById('practice').addEventListener('keydown', e => e.stopPropagation());
-    document.getElementById('quizFormat').addEventListener('change', () => {
+    document.getElementById('dictationStart')?.addEventListener('click', () => startDictation());
+    const practiceDlg = document.getElementById('practice');
+    practiceDlg?.addEventListener('close', () => {
+      stopSpeech();
+      document.getElementById('dictationStart')?.focus();
+    });
+    practiceDlg?.addEventListener('keydown', e => e.stopPropagation());
+    document.getElementById('quizFormat')?.addEventListener('change', () => {
       renderCloze();
       document.getElementById('quizAnswer')?.focus();
     });

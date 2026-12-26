@@ -156,7 +156,7 @@
       <div class="stage-meta">
         <span class="meta-counter" id="cardCounter">0 / 0</span>
         <span class="meta-hint">Space to flip · 1–4 to grade</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="dictationStart">Dictation · Nghe và viết</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="dictationStart" aria-label="Start 5-word listening and typing practice">Dictation</button>
       </div>
       <div id="flashcardMount" class="stage-mount"></div>
     </section>
@@ -164,8 +164,9 @@
     <section class="mode-panel" id="panelCloze" role="tabpanel" aria-labelledby="tabCloze" hidden>
       <div class="stage-meta">
         <span class="meta-counter" id="clozeCounter">Context Quiz · 0 / 0</span>
-        <label>Answer
-          <select id="quizFormat" class="deck-select">
+        <label class="quiz-format-control">
+          <span class="quiz-format-label">Answer</span>
+          <select id="quizFormat" class="quiz-format-select">
             <option value="choose">Choose · 1–4</option>
             <option value="type">Type</option>
           </select>
