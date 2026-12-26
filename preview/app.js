@@ -439,6 +439,91 @@
   const memoryFallback = new Map();
   let storageDegraded = false;
   let storageToastShown = false;
+  const IDB_NAME = 'vocabcards_backup_v1';
+  const IDB_STORE = 'kv';
+  const IDB_MIRROR_KEYS = new Set([
+    STORAGE_KEYS.srs,
+    STORAGE_KEYS.prefs,
+    STORAGE_KEYS.streak,
+    STORAGE_KEYS.legacyKnown
+  ]);
+  let idbSyncReady = false;
+  let idbPromise = null;
+
+  function openBackupDb() {
+    if (idbPromise) return idbPromise;
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    idbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_err) {
+        resolve(null);
+      }
+    });
+    return idbPromise;
+  }
+
+  function idbPut(key, value) {
+    if (!IDB_MIRROR_KEYS.has(key)) return;
+    openBackupDb().then(db => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(value, key);
+      } catch (_err) {
+        // Ignore non-critical IndexedDB mirror failures
+      }
+    });
+  }
+
+  function idbDelete(key) {
+    if (!IDB_MIRROR_KEYS.has(key)) return;
+    openBackupDb().then(db => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(key);
+      } catch (_err) {
+        // Ignore non-critical IndexedDB delete failures
+      }
+    });
+  }
+
+  function idbReadAll() {
+    return openBackupDb().then(db => {
+      if (!db) return null;
+      return new Promise(resolve => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          const out = {};
+          let pending = IDB_MIRROR_KEYS.size;
+          IDB_MIRROR_KEYS.forEach(k => {
+            const req = store.get(k);
+            req.onsuccess = () => {
+              if (typeof req.result === 'string') out[k] = req.result;
+              pending -= 1;
+              if (pending === 0) resolve(out);
+            };
+            req.onerror = () => {
+              pending -= 1;
+              if (pending === 0) resolve(out);
+            };
+          });
+        } catch (_err) {
+          resolve(null);
+        }
+      });
+    });
+  }
 
   function getBackingStore() {
     try {
@@ -477,6 +562,7 @@
 
   function writeStorage(key, value) {
     memoryFallback.set(key, value);
+    if (idbSyncReady) idbPut(key, value);
     const store = getBackingStore();
     if (!store) {
       markStorageDegraded();
@@ -493,6 +579,7 @@
 
   function removeStorage(key) {
     memoryFallback.delete(key);
+    if (idbSyncReady) idbDelete(key);
     const store = getBackingStore();
     if (store) {
       try {
@@ -1353,7 +1440,10 @@
     resetTimer: null,
     voices: [],
     speechAvailable: false,
-    toastTimer: null
+    toastTimer: null,
+    deferredInstallPrompt: null,
+    swReady: false,
+    storagePersisted: null
   };
 
   function getActiveThemeConfig() {
@@ -4096,12 +4186,23 @@
    * 18. Chrome, Theme, Search, Deck Options, Settings & Backup         *
    * ------------------------------------------------------------------ */
 
+  function isEffectiveDarkTheme() {
+    if (appState.prefs.theme === 'dark') return true;
+    if (appState.prefs.theme === 'light') return false;
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+
   function applyTheme() {
     const root = document.documentElement;
     if (appState.prefs.theme === 'auto') {
       root.removeAttribute('data-theme');
     } else {
       root.setAttribute('data-theme', appState.prefs.theme);
+    }
+    const dynMeta = document.getElementById('dynamicThemeColor');
+    if (dynMeta) {
+      dynMeta.setAttribute('content', isEffectiveDarkTheme() ? '#141619' : '#FAF7F2');
     }
     const btn = document.getElementById('themeToggleBtn');
     if (btn) {
@@ -4609,6 +4710,7 @@
       }
       stats.textContent = `${reviewed} cards reviewed · ${mastered} mastered · ${known} synced known`;
     }
+    updatePwaStatusUI();
   }
 
   function openSettingsModal() {
@@ -5218,6 +5320,7 @@
       e.target.value = '';
     });
     document.getElementById('resetProgressBtn')?.addEventListener('click', handleResetProgress);
+    document.getElementById('pwaInstallBtn')?.addEventListener('click', triggerPwaInstall);
 
     document.addEventListener('keydown', handleGlobalKeydown);
 
@@ -5241,9 +5344,162 @@
     });
   }
 
+  function isStandalonePwa() {
+    if (typeof window === 'undefined') return false;
+    return window.navigator.standalone === true
+      || (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches);
+  }
+
+  function isIosDevice() {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function updatePwaStatusUI() {
+    const statusEl = document.getElementById('pwaStatusText');
+    const installBtn = document.getElementById('pwaInstallBtn');
+    const iosNote = document.getElementById('pwaIosStorageNote');
+    const persistEl = document.getElementById('storagePersistText');
+    const standalone = isStandalonePwa();
+    const ios = isIosDevice();
+
+    if (statusEl) {
+      if (standalone) {
+        statusEl.textContent = appState.swReady
+          ? 'Installed as Home Screen app · Offline cache ready.'
+          : 'Running in Home Screen app mode.';
+      } else if (ios) {
+        statusEl.textContent = 'On iPhone/iPad Safari: tap Share → Add to Home Screen for full-screen offline study.';
+      } else if (appState.deferredInstallPrompt) {
+        statusEl.textContent = 'Ready to install for full-screen offline study.';
+      } else if (appState.swReady) {
+        statusEl.textContent = 'Offline caching active. Use your browser menu (or Share → Add to Home Screen on iOS) to install.';
+      } else {
+        statusEl.textContent = 'Add to your Home Screen for full-screen offline study. On iPhone/iPad: tap Share → Add to Home Screen.';
+      }
+    }
+    if (installBtn) {
+      installBtn.hidden = standalone || !appState.deferredInstallPrompt;
+    }
+    if (iosNote) {
+      iosNote.hidden = !ios && !standalone;
+    }
+    if (persistEl) {
+      if (storageDegraded) {
+        persistEl.textContent = 'Browser storage restricted — use Export JSON to keep a copy of your progress.';
+      } else if (appState.storagePersisted === true) {
+        persistEl.textContent = 'Persistent device storage granted (localStorage + IndexedDB backup active).';
+      } else {
+        persistEl.textContent = 'Saved locally on this device (localStorage + IndexedDB backup active).';
+      }
+    }
+  }
+
+  function triggerPwaInstall() {
+    const promptEvent = appState.deferredInstallPrompt;
+    if (!promptEvent || typeof promptEvent.prompt !== 'function') return;
+    appState.deferredInstallPrompt = null;
+    updatePwaStatusUI();
+    Promise.resolve(promptEvent.prompt()).catch(() => {});
+  }
+
+  function ensurePersistentStorage() {
+    if (typeof navigator === 'undefined' || !navigator.storage) return;
+    const check = typeof navigator.storage.persisted === 'function'
+      ? navigator.storage.persisted().catch(() => false)
+      : Promise.resolve(false);
+    check.then(already => {
+      if (already) {
+        appState.storagePersisted = true;
+        updatePwaStatusUI();
+        return;
+      }
+      if (typeof navigator.storage.persist === 'function') {
+        return navigator.storage.persist().then(granted => {
+          appState.storagePersisted = Boolean(granted);
+          updatePwaStatusUI();
+        }).catch(() => {});
+      }
+    });
+  }
+
+  function hydrateFromIdbIfNeeded(hadLocalSrs) {
+    if (hadLocalSrs) {
+      idbSyncReady = true;
+      IDB_MIRROR_KEYS.forEach(k => {
+        const raw = readStorage(k);
+        if (typeof raw === 'string') idbPut(k, raw);
+      });
+      return;
+    }
+    idbReadAll().then(backup => {
+      const hasInMemReviews = Object.keys(appState.srs.cards || {}).length > 0;
+      if (backup && !hasInMemReviews && typeof backup[STORAGE_KEYS.srs] === 'string') {
+        const parsed = parseJsonSafe(backup[STORAGE_KEYS.srs]);
+        const hasSavedCards = isPlainObj(parsed) && isPlainObj(parsed.cards) && Object.keys(parsed.cards).length > 0;
+        if (hasSavedCards) {
+          idbSyncReady = false;
+          Object.entries(backup).forEach(([k, v]) => {
+            if (typeof v === 'string') writeStorage(k, v);
+          });
+          idbSyncReady = true;
+          loadAllState();
+          applyTheme();
+          updateStreakUI();
+          populateWordlistSelect();
+          rebuildQueue(true);
+          updateFilterCounts();
+          renderBanners();
+          renderActiveMode();
+          showToast('Restored your saved progress from local backup.');
+          return;
+        }
+      }
+      idbSyncReady = true;
+      IDB_MIRROR_KEYS.forEach(k => {
+        const raw = readStorage(k);
+        if (typeof raw === 'string') idbPut(k, raw);
+      });
+    });
+  }
+
+  function initPwa() {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('beforeinstallprompt', e => {
+      e.preventDefault();
+      appState.deferredInstallPrompt = e;
+      updatePwaStatusUI();
+    });
+    window.addEventListener('appinstalled', () => {
+      appState.deferredInstallPrompt = null;
+      updatePwaStatusUI();
+      showToast('vocabcards installed for offline study.');
+    });
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onSchemeChange = () => { if (appState.prefs.theme === 'auto') applyTheme(); };
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onSchemeChange);
+    }
+    const isSecureOrigin = window.location.protocol === 'https:'
+      || window.location.hostname === 'localhost'
+      || window.location.hostname === '127.0.0.1';
+    if (isSecureOrigin && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js', { scope: './' })
+        .then(() => {
+          appState.swReady = true;
+          updatePwaStatusUI();
+        })
+        .catch(() => {});
+    }
+    ensurePersistentStorage();
+    updatePwaStatusUI();
+  }
+
   function boot() {
     bindGlobalDataset();
     initSpeech();
+    const hadLocalSrs = readStorage(STORAGE_KEYS.srs) !== null;
     loadAllState();
     buildFoldedIndex();
     populateWordlistSelect();
@@ -5254,6 +5510,8 @@
     renderBanners();
     wireEvents();
     setMode(appState.prefs.studyMode);
+    hydrateFromIdbIfNeeded(hadLocalSrs);
+    initPwa();
   }
 
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
