@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "defaultTheme": "vi",
   "fallbackImageDir": "images",
-  "description": "Multi-language cultural theme registry for vocabcards. Defines active and preview cultural packs, L1 meaning bridge labels, themed image directory paths (with automatic fallback to images/), editorial art direction presets, and anti-cliché guardrails used by generate_images.py, scripts/build_dataset.py (theme_packs.js), and the web client.",
+  "description": "Multi-language cultural theme registry for vocabcards. Defines active and preview cultural packs, L1 meaning bridge labels, themed image directory paths (with automatic fallback to images/), editorial art direction presets, and anti-cliché guardrails used by generate_images.py and validated by tests/validate_vocab.py.",
   "themes": {
     "vi": {
       "id": "vi",
@@ -14,8 +14,7 @@
       "bridgeLabel": "Hán-Việt",
       "meaningLabel": "Tiếng Việt · Vietnamese Meaning",
       "exampleLabel": "Everyday Vietnam Example",
-      "sentenceLabel": "Everyday Vietnam Example",
-      "imageDir": "images/themes/vi",
+      "imageDir": "images",
       "fallbackImageDir": "images",
       "lexiconFields": {
         "gloss": "vi",
@@ -56,13 +55,13 @@
       "bridgeLabel": "Tatsama / Sanskrit-origin",
       "meaningLabel": "हिन्दी · Hindi Meaning",
       "exampleLabel": "Everyday India Example",
-      "sentenceLabel": "Everyday India Example",
       "imageDir": "images/themes/hi",
       "fallbackImageDir": "images",
+      "packFile": "data/packs/hi.json",
       "lexiconFields": {
-        "gloss": "hi",
-        "tip": "hi_tip",
-        "contextSentence": "s_hi"
+        "gloss": "gloss",
+        "tip": "tip",
+        "contextSentence": "sentence"
       },
       "artDirection": {
         "style": "Warm modern editorial gouache illustration with crisp storybook inkwork, set in dignified contemporary or heritage India.",
@@ -97,13 +96,13 @@
       "bridgeLabel": "Chengyu / Formal Compound",
       "meaningLabel": "中文 · Chinese Meaning",
       "exampleLabel": "Everyday China Example",
-      "sentenceLabel": "Everyday China Example",
       "imageDir": "images/themes/zh",
       "fallbackImageDir": "images",
+      "packFile": "data/packs/zh.json",
       "lexiconFields": {
-        "gloss": "zh",
-        "tip": "zh_tip",
-        "contextSentence": "s_zh"
+        "gloss": "gloss",
+        "tip": "tip",
+        "contextSentence": "sentence"
       },
       "artDirection": {
         "style": "Warm modern editorial gouache illustration with crisp storybook inkwork, set in dignified contemporary or heritage China.",
@@ -138,7 +137,6 @@
       "bridgeLabel": null,
       "meaningLabel": null,
       "exampleLabel": "Global Example",
-      "sentenceLabel": "Global Example",
       "imageDir": "images",
       "fallbackImageDir": "images",
       "lexiconFields": {

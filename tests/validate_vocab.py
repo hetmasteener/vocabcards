@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated CI validator for vocabcards v2.0 (PRD section 8.2).
+"""Automated CI validator for vocabcards v2.2 (PRD section 8.2).
 
 Usage:
   python3 tests/validate_vocab.py          # Core dataset, image, code-safety checks
@@ -43,7 +43,6 @@ INDEX_HTML = ROOT / "index.html"
 STYLES_CSS = ROOT / "styles.css"
 APP_JS = ROOT / "app.js"
 README_MD = ROOT / "README.md"
-MAKE_PPTX = ROOT / "make_pptx.py"
 BUILD_SCRIPT = ROOT / "scripts" / "build_dataset.py"
 EXPORT_SCRIPT = ROOT / "export_csv.py"
 
@@ -389,40 +388,6 @@ def strip_html_comments(text: str) -> str:
 
 def strip_css_comments(text: str) -> str:
     return re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-
-
-def strip_py_comments(text: str) -> str:
-    """Remove Python # comments and docstrings so documentation prose never trips color scans."""
-    import ast
-    import io
-    import tokenize
-
-    docstring_ranges: set[tuple[int, int]] = set()
-    try:
-        tree = ast.parse(text)
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if node.body and isinstance(node.body[0], ast.Expr):
-                    val = node.body[0].value
-                    if isinstance(val, ast.Constant) and isinstance(val.value, str):
-                        docstring_ranges.add((node.body[0].lineno, node.body[0].end_lineno or node.body[0].lineno))
-    except SyntaxError:
-        pass
-
-    out_tokens: list[str] = []
-    try:
-        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
-            if tok.type == tokenize.COMMENT:
-                continue
-            if tok.type == tokenize.STRING:
-                sline, _ = tok.start
-                eline, _ = tok.end
-                if any(ds <= sline and eline <= de for ds, de in docstring_ranges):
-                    continue
-            out_tokens.append(tok.string + " ")
-    except tokenize.TokenError:
-        return text
-    return "".join(out_tokens)
 
 
 def count_words(sentence: str) -> int:
@@ -1197,7 +1162,7 @@ def check_wordlists(words: list[str], report: Report) -> None:
             )
 
 
-def check_node_blanker(words: list[str], lexicon: list[dict[str, Any]], report: Report) -> None:
+def check_node_blanker(lexicon: list[dict[str, Any]], report: Report) -> None:
     if not shutil.which("node"):
         report.warn("node", "node binary not found; skipped Node.js blanker parity check")
         return
@@ -1332,15 +1297,6 @@ def check_static_safety(report: Report) -> None:
         if pm:
             report.fail("palette", f"styles.css contains banned color keyword {pm.group(0)!r}")
 
-    if MAKE_PPTX.exists():
-        py_clean = strip_py_comments(MAKE_PPTX.read_text(encoding="utf-8"))
-        for hx in LEGACY_PURPLE_HEXES:
-            if hx in py_clean.lower():
-                report.fail("palette", f"make_pptx.py contains legacy purple hex {hx}")
-        pm = PURPLE_KEYWORD_RE.search(py_clean)
-        if pm:
-            report.fail("palette", f"make_pptx.py contains banned color keyword {pm.group(0)!r}")
-
     for target_path in (INDEX_HTML, APP_JS, STYLES_CSS, README_MD):
         if target_path.exists():
             raw_text = target_path.read_text(encoding="utf-8")
@@ -1379,7 +1335,7 @@ def check_full_pipeline(report: Report) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate vocabcards v2.0 dataset, images, and app safety.")
+    parser = argparse.ArgumentParser(description="Validate vocabcards v2.2 dataset, images, and app safety.")
     parser.add_argument("--full", action="store_true", help="Also run build_dataset.py --check and export_csv.py smoke test.")
     args = parser.parse_args()
 
@@ -1669,7 +1625,7 @@ def main() -> int:
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:
-        check_node_blanker(words, lexicon, report)
+        check_node_blanker(lexicon, report)
 
     # 7. Static XSS / storage / timezone / zero-purple / copy-policy safety
     check_static_safety(report)
