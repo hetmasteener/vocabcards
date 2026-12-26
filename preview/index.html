@@ -156,6 +156,7 @@
       <div class="stage-meta">
         <span class="meta-counter" id="cardCounter">0 / 0</span>
         <span class="meta-hint">Space to flip · 1–4 to grade</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="dictationStart" aria-label="Start 5-word listening and typing practice">Dictation</button>
       </div>
       <div id="flashcardMount" class="stage-mount"></div>
     </section>
@@ -163,7 +164,13 @@
     <section class="mode-panel" id="panelCloze" role="tabpanel" aria-labelledby="tabCloze" hidden>
       <div class="stage-meta">
         <span class="meta-counter" id="clozeCounter">Context Quiz · 0 / 0</span>
-        <span class="meta-hint">1–4 to choose · Enter for next</span>
+        <label class="quiz-format-control">
+          <span class="quiz-format-label">Answer</span>
+          <select id="quizFormat" class="quiz-format-select">
+            <option value="choose">Choose · 1–4</option>
+            <option value="type">Type</option>
+          </select>
+        </label>
       </div>
       <div id="clozeMount" class="stage-mount"></div>
     </section>
@@ -176,6 +183,14 @@
       <div id="aboutMount" class="stage-mount"></div>
     </section>
   </main>
+
+  <dialog id="practice" aria-labelledby="practiceTitle">
+    <header>
+      <h2 id="practiceTitle" aria-live="polite"></h2>
+      <form method="dialog"><button class="btn btn-secondary">Close</button></form>
+    </header>
+    <div class="practice-body"></div>
+  </dialog>
 
   <div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
     <div class="modal-card" id="settingsDialogCard">
