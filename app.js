@@ -1439,6 +1439,8 @@
     resetArmed: false,
     resetTimer: null,
     voices: [],
+    audioAvailable: false,
+    audioEl: null,
     speechAvailable: false,
     speechUnlocked: false,
     activeUtterance: null,
@@ -2203,10 +2205,53 @@
       || null;
   }
 
+  function getWordAudioUrl(word) {
+    return `audio/words/${encodeURIComponent(word)}.mp3`;
+  }
+
+  function getWordAudioElement() {
+    if (!appState.audioAvailable) return null;
+    if (!appState.audioEl) {
+      const audio = new window.Audio();
+      audio.preload = 'auto';
+      audio.playsInline = true;
+      try {
+        audio.setAttribute('playsinline', '');
+      } catch (_err) {
+        // Ignore attribute errors on mocked Audio constructors
+      }
+      appState.audioEl = audio;
+    }
+    return appState.audioEl;
+  }
+
+  function stopAudioElement() {
+    const audio = appState.audioEl;
+    if (!audio) return;
+    try {
+      audio.onplay = null;
+      audio.onplaying = null;
+      audio.onended = null;
+      audio.onerror = null;
+      if (!audio.paused) audio.pause();
+      if (audio.readyState > 0) {
+        audio.currentTime = 0;
+      }
+    } catch (_err) {
+      // Ignore audio pause/seek errors
+    }
+  }
+
   function initSpeech() {
+    appState.audioAvailable = typeof window !== 'undefined' && typeof window.Audio === 'function';
     appState.speechAvailable = typeof window !== 'undefined'
       && Boolean(window.speechSynthesis && typeof window.speechSynthesis.speak === 'function')
       && typeof window.SpeechSynthesisUtterance !== 'undefined';
+    try {
+      window.addEventListener('pagehide', stopSpeech);
+    } catch (_err) {
+      // Ignore listener errors
+    }
     if (!appState.speechAvailable) return;
     const loadVoices = () => {
       refreshSpeechVoices();
@@ -2221,16 +2266,12 @@
     } catch (_err) {
       // Older engines may lack addEventListener on speechSynthesis
     }
-    try {
-      window.addEventListener('pagehide', stopSpeech);
-    } catch (_err) {
-      // Ignore listener errors
-    }
   }
 
   function stopSpeech() {
     appState.speechSeq += 1;
     clearSpeechUiAndTimers();
+    stopAudioElement();
     appState.activeUtterance = null;
     if (!appState.speechAvailable) return;
     try {
@@ -2254,6 +2295,7 @@
     const synth = window.speechSynthesis;
     const seq = ++appState.speechSeq;
     clearSpeechUiAndTimers();
+    stopAudioElement();
     appState.activeUtterance = null;
 
     const targetLang = appState.prefs.voiceLang || 'en-US';
@@ -2386,9 +2428,74 @@
     }
   }
 
-  function speakWord(word, slow = false, onError, opts) {
+  function speakWord(word, slow = false, onError, opts = {}) {
+    const triggerBtn = (opts && opts.triggerBtn) || appState.lastAudioTriggerBtn || null;
+    appState.lastAudioTriggerBtn = null;
     const meta = getMeta(word);
-    speakText(meta.ttsText || word, slow ? appState.prefs.slowRate : 1.0, onError, opts);
+    const rate = clamp(slow ? appState.prefs.slowRate : 1.0, 0.65, 1.2);
+    const isAuto = Boolean(opts && opts.auto);
+    const fallbackToSpeech = () => {
+      if (appState.speechAvailable) {
+        speakText(meta.ttsText || word, rate, onError, { ...opts, triggerBtn });
+      } else if (typeof onError === 'function') {
+        onError('audio-error');
+      } else if (!isAuto) {
+        showToast('Audio could not play in this browser.');
+      }
+    };
+
+    const audio = getWordAudioElement();
+    if (!audio || !word) {
+      fallbackToSpeech();
+      return;
+    }
+
+    // Cancel any active speech/audio before starting the new clip
+    stopSpeech();
+    const seq = ++appState.speechSeq;
+
+    try {
+      audio.src = getWordAudioUrl(word);
+      audio.defaultPlaybackRate = rate;
+      audio.playbackRate = rate;
+      if ('preservesPitch' in audio) audio.preservesPitch = true;
+      if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = true;
+
+      let fellBack = false;
+      const triggerFallback = () => {
+        if (fellBack || seq !== appState.speechSeq) return;
+        fellBack = true;
+        clearSpeechUiAndTimers();
+        fallbackToSpeech();
+      };
+
+      audio.onplay = () => {
+        if (seq !== appState.speechSeq) return;
+        appState.speechUnlocked = true;
+        setSpeakingButton(triggerBtn);
+      };
+      audio.onplaying = audio.onplay;
+      audio.onended = () => {
+        if (seq !== appState.speechSeq) return;
+        clearSpeechUiAndTimers();
+      };
+      audio.onerror = () => {
+        triggerFallback();
+      };
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(err => {
+          if (seq !== appState.speechSeq) return;
+          const name = err && err.name ? String(err.name) : '';
+          if (name === 'AbortError') return;
+          if (isAuto && name === 'NotAllowedError') return;
+          triggerFallback();
+        });
+      }
+    } catch (_err) {
+      fallbackToSpeech();
+    }
   }
 
   function createSpeakerSvg() {
@@ -2415,8 +2522,8 @@
     return svg;
   }
 
-  function createAudioBtn(label, handler, small = false, ariaLabel = null, withIcon = true) {
-    const available = appState.speechAvailable;
+  function createAudioBtn(label, handler, small = false, ariaLabel = null, withIcon = true, speechOnly = false) {
+    const available = speechOnly ? appState.speechAvailable : (appState.audioAvailable || appState.speechAvailable);
     const accessible = ariaLabel || label;
     const children = available
       ? (withIcon ? [createSpeakerSvg(), document.createTextNode(label)] : [document.createTextNode(label)])
@@ -3068,6 +3175,7 @@
           e => speakText(sentence, e && e.shiftKey ? appState.prefs.slowRate : 1.0),
           true,
           `Play ${label} sentence for ${word} (Shift+click for slow)`,
+          true,
           true
         )
       ]),
@@ -3353,9 +3461,10 @@
     });
 
     mount.replaceChildren(node);
-    if (dictation && !appState.clozeAnswered && appState.speechAvailable && appState.clozeDictationSpokenWord !== word) {
+    const canPlayWord = appState.audioAvailable || appState.speechAvailable;
+    if (dictation && !appState.clozeAnswered && canPlayWord && appState.clozeDictationSpokenWord !== word) {
       appState.clozeDictationSpokenWord = word;
-      speakText(meta.ttsText || word, 1.0, onAudioFail, { auto: true });
+      speakWord(word, false, onAudioFail, { auto: true });
     }
   }
 
@@ -3394,7 +3503,7 @@
       el('div', { className: 'card-topbar' }, [badges, createSrsBadge(card)])
     ];
 
-    const dictationAudioUnavailable = Boolean(ctx.dictation && !ctx.answered && !appState.speechAvailable);
+    const dictationAudioUnavailable = Boolean(ctx.dictation && !ctx.answered && !appState.audioAvailable && !appState.speechAvailable);
     if (ctx.dictation && !ctx.answered) {
       const slowRateStr = `${appState.prefs.slowRate.toFixed(2)}×`;
       const stageChildren = [];
@@ -3412,8 +3521,8 @@
         stageChildren.push(
           el('p', { className: 'dictation-cue', text: 'Listen carefully and type the English word you hear.' }),
           el('div', { className: 'audio-row' }, [
-            createAudioBtn('Listen', () => speakText(meta.ttsText || word, 1.0, ctx.onAudioFail), false, 'Play word at normal speed (1.0×)', true),
-            createAudioBtn(`Slow (${slowRateStr})`, () => speakText(meta.ttsText || word, appState.prefs.slowRate, ctx.onAudioFail), false, `Play word slowly (${slowRateStr})`, false)
+            createAudioBtn('Listen', () => speakWord(word, false, ctx.onAudioFail), false, 'Play word at normal speed (1.0×)', true),
+            createAudioBtn(`Slow (${slowRateStr})`, () => speakWord(word, true, ctx.onAudioFail), false, `Play word slowly (${slowRateStr})`, false)
           ])
         );
         if (ctx.audioFailed) {

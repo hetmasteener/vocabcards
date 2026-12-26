@@ -45,6 +45,7 @@ APP_JS = ROOT / "app.js"
 MANIFEST_FILE = ROOT / "manifest.webmanifest"
 SW_JS = ROOT / "sw.js"
 ICONS_DIR = ROOT / "icons"
+AUDIO_WORDS_DIR = ROOT / "audio" / "words"
 README_MD = ROOT / "README.md"
 BUILD_SCRIPT = ROOT / "scripts" / "build_dataset.py"
 EXPORT_SCRIPT = ROOT / "export_csv.py"
@@ -1322,6 +1323,38 @@ def check_pwa(report: Report) -> None:
             report.fail("pwa", "index.html missing apple-mobile-web-app-capable meta tag")
 
 
+def check_audio(words: list[str], report: Report) -> None:
+    """Validate pre-recorded neural headword MP3 clips in audio/words/."""
+    if not AUDIO_WORDS_DIR.exists():
+        report.fail("audio", "Missing audio/words/ directory")
+        return
+
+    expected = {f"{w}.mp3" for w in words}
+    actual_files = {p.name: p for p in AUDIO_WORDS_DIR.iterdir() if p.is_file()}
+
+    missing = sorted(expected - set(actual_files.keys()))
+    extra = sorted(set(actual_files.keys()) - expected)
+    if missing:
+        report.fail("audio", f"Missing {len(missing)} word audio file(s), e.g. {missing[:5]}")
+    if extra:
+        report.fail("audio", f"Found {len(extra)} stray file(s) in audio/words/, e.g. {extra[:5]}")
+
+    bad_clips: list[str] = []
+    for name in sorted(expected & set(actual_files.keys())):
+        p = actual_files[name]
+        size = p.stat().st_size
+        if size < 1200:
+            bad_clips.append(f"{name} (too small: {size} B)")
+            continue
+        with p.open("rb") as fh:
+            hdr = fh.read(4)
+        valid_mp3 = hdr.startswith(b"ID3") or (len(hdr) >= 2 and hdr[0] == 0xFF and (hdr[1] & 0xE0) == 0xE0)
+        if not valid_mp3:
+            bad_clips.append(f"{name} (invalid MP3 header {hdr!r})")
+    if bad_clips:
+        report.fail("audio", f"{len(bad_clips)} invalid MP3 clip(s): {bad_clips[:5]}")
+
+
 def check_static_safety(report: Report) -> None:
     dom_sink_re = re.compile(
         r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b|\bonclick\s*=",
@@ -1712,6 +1745,7 @@ def main() -> int:
     check_theme_packs(words, lexicon, report)
     check_wordlists(words, report)
     check_pwa(report)
+    check_audio(words, report)
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:

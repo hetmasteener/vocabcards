@@ -1,9 +1,11 @@
 /* vocabcards Service Worker — Offline-first app shell + lazy WebP media cache */
 'use strict';
 
-const CORE_CACHE = 'vocabcards-core-v2';
+const CORE_CACHE = 'vocabcards-core-v3';
 const MEDIA_CACHE = 'vocabcards-media-v1';
+const AUDIO_CACHE = 'vocabcards-audio-v1';
 const MAX_MEDIA_ENTRIES = 320;
+const MAX_AUDIO_ENTRIES = 1300;
 
 const CORE_ASSETS = [
   './',
@@ -34,18 +36,18 @@ self.addEventListener('activate', event => {
     caches.keys()
       .then(keys => Promise.all(
         keys
-          .filter(k => k.startsWith('vocabcards-') && k !== CORE_CACHE && k !== MEDIA_CACHE)
+          .filter(k => k.startsWith('vocabcards-') && k !== CORE_CACHE && k !== MEDIA_CACHE && k !== AUDIO_CACHE)
           .map(k => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
 });
 
-async function trimMediaCache(cache) {
+async function trimCache(cache, maxEntries) {
   try {
     const keys = await cache.keys();
-    if (keys.length > MAX_MEDIA_ENTRIES) {
-      const overflow = keys.length - MAX_MEDIA_ENTRIES;
+    if (keys.length > maxEntries) {
+      const overflow = keys.length - maxEntries;
       for (let i = 0; i < overflow; i++) {
         await cache.delete(keys[i]);
       }
@@ -53,6 +55,47 @@ async function trimMediaCache(cache) {
   } catch (_err) {
     // Ignore cache trim errors under storage pressure
   }
+}
+
+async function buildRangeResponse(fullResp, rangeHeader) {
+  const buf = await fullResp.arrayBuffer();
+  const total = buf.byteLength;
+  const match = /bytes=(\d*)-(\d*)/i.exec(rangeHeader || '');
+  if (!match) {
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        'Content-Type': fullResp.headers.get('Content-Type') || 'audio/mpeg',
+        'Content-Length': String(total),
+        'Accept-Ranges': 'bytes'
+      }
+    });
+  }
+  let start = match[1] ? Number(match[1]) : 0;
+  let end = match[2] ? Number(match[2]) : total - 1;
+  if (!match[1] && match[2]) {
+    const suffixLen = Number(match[2]);
+    start = Math.max(0, total - suffixLen);
+    end = total - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+    return new Response('', {
+      status: 416,
+      headers: { 'Content-Range': `bytes */${total}` }
+    });
+  }
+  end = Math.min(end, total - 1);
+  const slice = buf.slice(start, end + 1);
+  return new Response(slice, {
+    status: 206,
+    statusText: 'Partial Content',
+    headers: {
+      'Content-Type': fullResp.headers.get('Content-Type') || 'audio/mpeg',
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Content-Length': String(slice.byteLength),
+      'Accept-Ranges': 'bytes'
+    }
+  });
 }
 
 self.addEventListener('fetch', event => {
@@ -78,7 +121,33 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // 2. Illustrations (.webp under images/): cache-first with bounded lazy caching
+  // 2. Pre-recorded word audio (.mp3 under audio/): cache-first with iOS-safe HTTP Range (206) support
+  if (url.pathname.includes('/audio/') && url.pathname.endsWith('.mp3')) {
+    const rangeHeader = req.headers.get('range');
+    const cacheKey = new Request(url.href, { method: 'GET' });
+    event.respondWith(
+      caches.open(AUDIO_CACHE).then(async cache => {
+        let fullResp = await cache.match(cacheKey);
+        if (!fullResp) {
+          try {
+            const netResp = await fetch(cacheKey);
+            if (netResp && netResp.status === 200) {
+              cache.put(cacheKey, netResp.clone()).then(() => trimCache(cache, MAX_AUDIO_ENTRIES)).catch(() => {});
+              fullResp = netResp;
+            } else {
+              return netResp;
+            }
+          } catch (_err) {
+            return new Response('', { status: 504, statusText: 'Offline' });
+          }
+        }
+        return rangeHeader ? buildRangeResponse(fullResp, rangeHeader) : fullResp;
+      })
+    );
+    return;
+  }
+
+  // 3. Illustrations (.webp under images/): cache-first with bounded lazy caching
   if (url.pathname.includes('/images/') && url.pathname.endsWith('.webp')) {
     event.respondWith(
       caches.open(MEDIA_CACHE).then(async cache => {
@@ -87,7 +156,7 @@ self.addEventListener('fetch', event => {
         try {
           const resp = await fetch(req);
           if (resp && resp.ok) {
-            cache.put(req, resp.clone()).then(() => trimMediaCache(cache)).catch(() => {});
+            cache.put(req, resp.clone()).then(() => trimCache(cache, MAX_MEDIA_ENTRIES)).catch(() => {});
           }
           return resp;
         } catch (_err) {
@@ -98,7 +167,7 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // 3. Core app shell (JS/CSS/manifest/icons): stale-while-revalidate for fast offline launch + fresh updates
+  // 4. Core app shell (JS/CSS/manifest/icons): stale-while-revalidate for fast offline launch + fresh updates
   event.respondWith(
     caches.open(CORE_CACHE).then(async cache => {
       const cached = await cache.match(req, { ignoreSearch: true });
