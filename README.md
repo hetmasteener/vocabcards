@@ -114,7 +114,7 @@ All shortcuts ignore typing inside inputs/textareas/selects, active IME composit
 
 ---
 
-## Running Locally
+## Running Locally & Installing on iOS (PWA)
 
 No build step or package manager is required to use the app:
 
@@ -123,6 +123,11 @@ python3 -m http.server 8000
 ```
 
 Then open `http://localhost:8000` in your browser. Opening `index.html` directly via `file://` also works for core studying.
+
+### Add to iOS Home Screen & Offline Local Storage
+- **`manifest.webmanifest` + `icons/`:** Subpath-safe Web App Manifest (`start_url: "./"`, `scope: "./"`) paired with opaque `180×180` Apple Touch, `192×192`, `512×512`, and maskable PNG icons plus `viewport-fit=cover` safe-area insets.
+- **Offline Service Worker (`sw.js`):** Pre-caches the entire core app shell and all 1,263-word bundles for instant offline launches, with bounded lazy caching of viewed `.webp` illustrations.
+- **Resilient Local Storage:** Requests `navigator.storage.persist()` where supported and mirrors study progress (`localStorage` + `IndexedDB` backup) so progress survives browser cache pressure, alongside JSON export/import in **Settings** to transfer progress between Safari tabs and the iOS Home Screen app.
 
 ---
 

@@ -5,7 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="Advanced C1/C2, GRE, TOEFL, and IELTS vocabulary trainer with adaptive spaced repetition, context quizzes, 10-word sprints, relatable examples, and multi-language cultural theme packs.">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#FAF7F2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141619" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" id="dynamicThemeColor" content="#FAF7F2">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="vocabcards">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>vocabcards — Advanced English Vocabulary</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Crect x='3' y='4' width='16' height='20' rx='2.5' fill='%23F7F4EC' stroke='%2318181B' stroke-width='1.8'/%3E%3Crect x='10' y='6' width='15' height='18' rx='2.5' fill='%23FFFDF8' stroke='%23C2410C' stroke-width='1.8'/%3E%3Cpath d='M14 11h7M14 15h4.5' stroke='%23C2410C' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='19.5' r='1.7' fill='%2315803D'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -293,8 +302,18 @@
         </div>
 
         <div class="setting-group">
+          <h3 class="setting-heading">Install &amp; Offline App</h3>
+          <div class="pwa-status-row">
+            <p class="setting-desc" id="pwaStatusText">Add to your Home Screen for full-screen offline study. On iPhone/iPad: tap Share → Add to Home Screen.</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="pwaInstallBtn" hidden>Install App</button>
+          </div>
+          <p class="pwa-tip-note" id="pwaIosStorageNote">iOS Home Screen apps keep their own separate local storage from Safari tabs — use Export JSON below if you want to move existing progress from Safari into the Home Screen app.</p>
+        </div>
+
+        <div class="setting-group">
           <h3 class="setting-heading">Progress Backup (Local Storage)</h3>
           <p class="setting-desc" id="storageStatsText">0 cards reviewed · 0 mastered · 0 known</p>
+          <p class="setting-desc" id="storagePersistText">Saved locally on this device (localStorage + IndexedDB backup).</p>
           <div class="backup-actions">
             <button type="button" class="btn btn-secondary" id="exportJsonBtn">Export JSON</button>
             <label class="btn btn-secondary file-btn" for="importJsonInput">
