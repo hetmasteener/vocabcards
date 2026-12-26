@@ -1002,7 +1002,8 @@ button {
   transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial);
 }
 
-.audio-btn:hover:not(:disabled) {
+.audio-btn:hover:not(:disabled),
+.audio-btn.is-speaking {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-ink);
