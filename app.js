@@ -14,6 +14,7 @@
     srs: 'vocab_srs_v2',
     prefs: 'vocab_prefs_v2',
     streak: 'vocab_streak_v2',
+    sprint: 'vocab_sprint_v2',
     legacyKnown: 'vocab_known'
   });
 
@@ -445,6 +446,7 @@
     STORAGE_KEYS.srs,
     STORAGE_KEYS.prefs,
     STORAGE_KEYS.streak,
+    STORAGE_KEYS.sprint,
     STORAGE_KEYS.legacyKnown
   ]);
   let idbSyncReady = false;
@@ -1453,7 +1455,10 @@
     toastTimer: null,
     deferredInstallPrompt: null,
     swReady: false,
-    storagePersisted: null
+    storagePersisted: null,
+    suppressUrlSync: false,
+    initialDeepLink: null,
+    activeAboutSection: null
   };
 
   function getActiveThemeConfig() {
@@ -1622,6 +1627,69 @@
     };
   }
 
+  const VALID_SPRINT_PHASES = new Set(['preview', 'flashcard', 'cloze']);
+  const VALID_SPRINT_STATUSES = new Set(['pending', 'queued', 'cleared']);
+
+  function validateSprintRecord(raw, expectedWordlist = null) {
+    const out = { sprintCount: 0, sprint: null };
+    if (!isPlainObj(raw)) return out;
+    if (Number.isInteger(raw.sprintCount) && raw.sprintCount >= 0) {
+      out.sprintCount = raw.sprintCount;
+    }
+    const sp = raw.sprint;
+    if (!isPlainObj(sp) || sp.done === true) return out;
+    const savedWl = typeof raw.wordlist === 'string' ? raw.wordlist : 'all';
+    if (expectedWordlist !== null && savedWl !== expectedWordlist) return out;
+    if (!Array.isArray(sp.items) || sp.items.length === 0 || sp.items.length > 20) return out;
+    if (!Array.isArray(sp.queue) || sp.queue.length === 0 || sp.queue.length > 80) return out;
+
+    const cleanItems = [];
+    for (let i = 0; i < sp.items.length; i++) {
+      const it = sp.items[i];
+      if (!isPlainObj(it) || typeof it.word !== 'string' || !dataset.wordSet.has(it.word)) return out;
+      const phase = VALID_SPRINT_PHASES.has(it.phase) ? it.phase : 'cloze';
+      const status = VALID_SPRINT_STATUSES.has(it.status) ? it.status : 'pending';
+      cleanItems.push({
+        word: it.word,
+        phase,
+        status,
+        retries: Number.isInteger(it.retries) && it.retries >= 0 ? Math.min(it.retries, 5) : 0,
+        firstAttemptDone: it.firstAttemptDone === true,
+        firstTryClean: it.firstTryClean === true,
+        missed: it.missed === true,
+        dueSoon: it.dueSoon === true
+      });
+    }
+
+    const cleanQueue = [];
+    for (let i = 0; i < sp.queue.length; i++) {
+      const idx = sp.queue[i];
+      if (!Number.isInteger(idx) || idx < 0 || idx >= cleanItems.length) return out;
+      cleanQueue.push(idx);
+    }
+
+    const cursor = Number.isInteger(sp.cursor) ? sp.cursor : 0;
+    if (cursor < 0 || cursor >= cleanQueue.length) return out;
+
+    out.sprint = {
+      items: cleanItems,
+      queue: cleanQueue,
+      cursor,
+      done: false,
+      currentHintUsed: false,
+      currentHintOpen: false,
+      currentFlipped: false,
+      currentViOpen: false,
+      currentLegacyExpanded: false,
+      clozeOptions: [],
+      clozePromptObj: null,
+      clozeAnswered: false,
+      clozeChosen: null,
+      clozeHintLevel: 0
+    };
+    return out;
+  }
+
   function loadAllState() {
     const rawPrefs = parseJsonSafe(readStorage(STORAGE_KEYS.prefs));
     appState.prefs = validatePrefs(rawPrefs);
@@ -1629,12 +1697,18 @@
     const rawStreak = parseJsonSafe(readStorage(STORAGE_KEYS.streak));
     appState.streak = validateStreak(rawStreak);
 
+    const rawSprint = parseJsonSafe(readStorage(STORAGE_KEYS.sprint));
+    const sprintRec = validateSprintRecord(rawSprint, appState.prefs.activeWordlist);
+    appState.sprintCount = sprintRec.sprintCount;
+    appState.sprint = sprintRec.sprint;
+
     const rawSrsText = readStorage(STORAGE_KEYS.srs);
     if (rawSrsText === null) {
       const { srs, migratedCount } = migrateV1ToV2(Date.now());
       appState.srs = srs;
       appState.srs.desiredRetention = appState.prefs.desiredRetention;
       saveSrs();
+      if (appState.sprint) prepareCurrentSprintStep();
       if (migratedCount > 0 && typeof document !== 'undefined') {
         showToast(`Migrated ${migratedCount} known word${migratedCount === 1 ? '' : 's'} to adaptive review.`);
       }
@@ -1645,6 +1719,7 @@
     if (isPlainObj(parsedSrs) && typeof parsedSrs.schemaVersion === 'number' && parsedSrs.schemaVersion > SCHEMA_VERSION) {
       appState.readOnlyProtection = true;
       appState.srs = { schemaVersion: parsedSrs.schemaVersion, migratedFromV1: false, desiredRetention: 0.90, cards: {} };
+      if (appState.sprint) prepareCurrentSprintStep();
       return;
     }
 
@@ -1679,6 +1754,7 @@
         showToast('Saved study data was unreadable — backup saved locally and restored from known words.', 6500);
       }
     }
+    if (appState.sprint) prepareCurrentSprintStep();
   }
 
   function saveSrs() {
@@ -1707,6 +1783,34 @@
   function saveStreak() {
     if (appState.readOnlyProtection) return;
     writeStorage(STORAGE_KEYS.streak, JSON.stringify(appState.streak));
+  }
+
+  function saveSprintState() {
+    if (appState.readOnlyProtection) return;
+    const sp = appState.sprint;
+    const payload = {
+      schemaVersion: SCHEMA_VERSION,
+      sprintCount: appState.sprintCount,
+      wordlist: appState.prefs.activeWordlist,
+      sprint: (sp && !sp.done)
+        ? {
+            items: sp.items.map(it => ({
+              word: it.word,
+              phase: it.phase,
+              status: it.status,
+              retries: it.retries,
+              firstAttemptDone: it.firstAttemptDone,
+              firstTryClean: it.firstTryClean,
+              missed: it.missed,
+              dueSoon: it.dueSoon
+            })),
+            queue: sp.queue.slice(),
+            cursor: sp.cursor,
+            done: false
+          }
+        : null
+    };
+    writeStorage(STORAGE_KEYS.sprint, JSON.stringify(payload));
   }
 
   function getCard(w) {
@@ -2546,6 +2650,400 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * 12B. Deep Linking, URL Sync & Copy Link Controls                   *
+   * ------------------------------------------------------------------ */
+
+  const MODE_TO_URL = Object.freeze({
+    flashcard: 'cards',
+    cloze: 'quiz',
+    sprint: 'sprint',
+    about: 'about'
+  });
+
+  const URL_TO_MODE = Object.freeze({
+    cards: 'flashcard',
+    flashcard: 'flashcard',
+    quiz: 'cloze',
+    cloze: 'cloze',
+    sprint: 'sprint',
+    about: 'about'
+  });
+
+  const VALID_QUIZ_FORMATS = new Set(['choose', 'type', 'dictation']);
+  const ABOUT_SECTION_IDS = Object.freeze({
+    modes: 'aboutModes',
+    decks: 'aboutWordlists',
+    wordlists: 'aboutWordlists',
+    language: 'aboutLanguage',
+    progress: 'aboutProgress',
+    shortcuts: 'aboutShortcuts'
+  });
+
+  function resolveWordParam(raw) {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim().replace(/\s+/g, ' ');
+    if (!trimmed) return null;
+    if (dataset.wordSet.has(trimmed)) return trimmed;
+    const low = trimmed.toLowerCase();
+    if (dataset.wordSet.has(low)) return low;
+    const folded = foldVi(trimmed);
+    for (let i = 0; i < dataset.words.length; i++) {
+      const w = dataset.words[i];
+      if (foldVi(w) === folded) return w;
+    }
+    return null;
+  }
+
+  function parseDeepLink(searchStr = '', hashStr = '') {
+    const out = {
+      hasAny: false,
+      mode: null,
+      word: null,
+      rawWord: null,
+      deck: null,
+      filter: null,
+      format: null,
+      theme: null,
+      section: null
+    };
+
+    const params = new URLSearchParams(typeof searchStr === 'string' ? searchStr : '');
+    const cleanHash = typeof hashStr === 'string' ? hashStr.replace(/^#\/?/, '').trim() : '';
+
+    // Allow hash-style deep links as fallback (e.g. #word=abstemious, #word/abstemious, #sprint, #abstemious)
+    if (cleanHash) {
+      if (cleanHash.includes('=')) {
+        const hp = new URLSearchParams(cleanHash);
+        hp.forEach((v, k) => {
+          if (!params.has(k)) params.set(k, v);
+        });
+      } else if (cleanHash.startsWith('word/')) {
+        if (!params.has('word')) {
+          try {
+            params.set('word', decodeURIComponent(cleanHash.slice(5)));
+          } catch (_err) {
+            params.set('word', cleanHash.slice(5));
+          }
+        }
+      } else if (hasOwn(URL_TO_MODE, cleanHash.toLowerCase())) {
+        if (!params.has('mode')) params.set('mode', cleanHash.toLowerCase());
+      } else if (!params.has('word')) {
+        let decodedHash = cleanHash;
+        try {
+          decodedHash = decodeURIComponent(cleanHash);
+        } catch (_err) {
+          decodedHash = cleanHash;
+        }
+        if (resolveWordParam(decodedHash)) {
+          params.set('word', decodedHash);
+        }
+      }
+    }
+
+    const modeRaw = (params.get('mode') || '').trim().toLowerCase();
+    if (modeRaw && hasOwn(URL_TO_MODE, modeRaw)) {
+      out.mode = URL_TO_MODE[modeRaw];
+      out.hasAny = true;
+    }
+
+    const wordParam = params.get('word');
+    if (typeof wordParam === 'string' && wordParam.trim()) {
+      out.rawWord = wordParam.trim();
+      out.word = resolveWordParam(out.rawWord);
+      out.hasAny = true;
+    }
+
+    const deckRaw = (params.get('deck') || params.get('wordlist') || '').trim();
+    if (deckRaw) {
+      if (deckRaw === 'all' || isValidWordlistId(deckRaw)) {
+        out.deck = deckRaw;
+        out.hasAny = true;
+      }
+    }
+
+    const filterRaw = (params.get('filter') || '').trim();
+    if (filterRaw && VALID_FILTERS.has(filterRaw)) {
+      out.filter = filterRaw;
+      out.hasAny = true;
+    }
+
+    const formatRaw = (params.get('format') || '').trim().toLowerCase();
+    if (formatRaw && VALID_QUIZ_FORMATS.has(formatRaw)) {
+      out.format = formatRaw;
+      out.hasAny = true;
+    }
+
+    const themeRaw = (params.get('theme') || '').trim().toLowerCase();
+    if (themeRaw && VALID_CULTURAL_THEMES.has(themeRaw)) {
+      out.theme = themeRaw;
+      out.hasAny = true;
+    }
+
+    const sectionRaw = (params.get('section') || '').trim().toLowerCase();
+    if (sectionRaw && hasOwn(ABOUT_SECTION_IDS, sectionRaw)) {
+      out.section = sectionRaw;
+      out.hasAny = true;
+    }
+
+    return out;
+  }
+
+  function buildDeepLinkUrl(overrides = {}) {
+    const baseHref = typeof overrides.baseUrl === 'string' && overrides.baseUrl
+      ? overrides.baseUrl
+      : (typeof window !== 'undefined' && window.location
+        ? `${window.location.origin}${window.location.pathname}`
+        : 'https://hetmasteener.github.io/vocabcards/');
+
+    const mode = overrides.mode !== undefined ? overrides.mode : appState.prefs.studyMode;
+    const deck = overrides.deck !== undefined ? overrides.deck : appState.prefs.activeWordlist;
+    const filter = overrides.filter !== undefined ? overrides.filter : appState.prefs.activeFilter;
+    const theme = overrides.theme !== undefined ? overrides.theme : appState.prefs.culturalTheme;
+    const format = overrides.format !== undefined ? overrides.format : getQuizFormat();
+    const section = overrides.section !== undefined ? overrides.section : (mode === 'about' ? appState.activeAboutSection : null);
+
+    let word = overrides.word;
+    if (word === undefined && !overrides.omitWord) {
+      if (mode === 'flashcard' && !appState.deckComplete && appState.queue.length > 0) {
+        word = appState.queue[clamp(appState.idx, 0, appState.queue.length - 1)] || null;
+      } else if (mode === 'cloze' && appState.clozeAnswered && appState.clozeWord) {
+        // Keep Context Quiz URL spoiler-free until answered
+        word = appState.clozeWord;
+      }
+    }
+
+    const params = new URLSearchParams();
+    if (mode && mode !== 'flashcard' && hasOwn(MODE_TO_URL, mode)) {
+      params.set('mode', MODE_TO_URL[mode]);
+    }
+    if (word) {
+      params.set('word', word);
+    }
+    if (deck && deck !== 'all' && !overrides.omitDeck) {
+      params.set('deck', deck);
+    }
+    if (!overrides.wordOnly && (mode === 'flashcard' || mode === 'cloze') && filter && filter !== 'all') {
+      params.set('filter', filter);
+    }
+    if (mode === 'cloze' && format && format !== 'choose' && VALID_QUIZ_FORMATS.has(format)) {
+      params.set('format', format);
+    }
+    if (theme && theme !== 'vi' && VALID_CULTURAL_THEMES.has(theme)) {
+      params.set('theme', theme);
+    }
+    if (mode === 'about' && section && hasOwn(ABOUT_SECTION_IDS, section)) {
+      params.set('section', section);
+    }
+
+    const qs = params.toString();
+    return qs ? `${baseHref}?${qs}` : baseHref;
+  }
+
+  function syncUrlState(opts = {}) {
+    if (appState.suppressUrlSync) return;
+    if (typeof window === 'undefined' || !window.history || !window.location) return;
+    if (window.location.protocol === 'file:') return;
+    try {
+      const nextUrl = buildDeepLinkUrl(opts.overrides || {});
+      if (nextUrl === window.location.href) return;
+      if (opts.push && typeof window.history.pushState === 'function') {
+        window.history.pushState({ mode: appState.prefs.studyMode }, '', nextUrl);
+      } else if (typeof window.history.replaceState === 'function') {
+        window.history.replaceState({ mode: appState.prefs.studyMode }, '', nextUrl);
+      }
+    } catch (_err) {
+      // Ignore history API errors in restricted webviews
+    }
+  }
+
+  function scrollToAboutSection(sectionKey) {
+    if (!sectionKey || !hasOwn(ABOUT_SECTION_IDS, sectionKey) || typeof document === 'undefined') return;
+    const targetId = ABOUT_SECTION_IDS[sectionKey];
+    const runScroll = () => {
+      const target = document.getElementById(targetId);
+      if (target && typeof target.scrollIntoView === 'function') {
+        const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(runScroll);
+    } else {
+      runScroll();
+    }
+  }
+
+  function applyDeepLink(link, opts = {}) {
+    if (!link) return false;
+    const prevSuppress = appState.suppressUrlSync;
+    appState.suppressUrlSync = true;
+    try {
+      if (link.theme && VALID_CULTURAL_THEMES.has(link.theme)) {
+        appState.prefs.culturalTheme = link.theme;
+      }
+
+      if (link.deck) {
+        const prevWl = appState.prefs.activeWordlist;
+        appState.prefs.activeWordlist = link.deck;
+        if (prevWl !== link.deck) {
+          appState.sprint = null;
+          appState.clozeWord = null;
+          appState.clozePromptObj = null;
+        }
+      }
+
+      if (link.filter && VALID_FILTERS.has(link.filter)) {
+        if (link.filter === 'themePack' && !isPreviewPackTheme(appState.prefs.culturalTheme)) {
+          appState.prefs.activeFilter = 'all';
+        } else {
+          appState.prefs.activeFilter = link.filter;
+        }
+      }
+
+      if (link.format && VALID_QUIZ_FORMATS.has(link.format)) {
+        const fmtEl = document.getElementById('quizFormat');
+        if (fmtEl) fmtEl.value = link.format;
+      }
+
+      let targetMode = link.mode || (link.word ? 'flashcard' : (opts.fromPopstate ? 'flashcard' : appState.prefs.studyMode));
+      if (!VALID_MODES.has(targetMode)) targetMode = 'flashcard';
+      appState.activeAboutSection = targetMode === 'about' ? (link.section || null) : null;
+
+      appState.usingShuffle = false;
+      appState.flipped = false;
+      appState.hintUsed = false;
+      appState.hintOpen = false;
+      appState.viRevealed = false;
+      appState.legacyBackExpanded = false;
+
+      if (link.word) {
+        if (appState.prefs.activeWordlist !== 'all' && !getScopedWordSet().has(link.word)) {
+          appState.prefs.activeWordlist = 'all';
+        }
+        rebuildQueue(true);
+        if (!appState.queue.includes(link.word)) {
+          appState.prefs.activeFilter = 'all';
+          rebuildQueue(false, link.word);
+        } else {
+          appState.idx = appState.queue.indexOf(link.word);
+          appState.deckComplete = false;
+        }
+        if (targetMode === 'cloze') {
+          prepareClozeQuestion(link.word, false);
+        }
+      } else {
+        rebuildQueue(true);
+        if (targetMode === 'cloze') {
+          prepareClozeQuestion(pickNextClozeWord(), false);
+        }
+      }
+
+      savePrefs();
+      updateFilterCounts();
+      syncSettingsControls();
+      setMode(targetMode, { skipUrlSync: true });
+
+      if (targetMode === 'about' && link.section) {
+        scrollToAboutSection(link.section);
+      }
+
+      if (link.rawWord && !link.word && typeof document !== 'undefined') {
+        showToast(`Word “${link.rawWord}” was not found in this lexicon.`);
+      }
+      return true;
+    } finally {
+      appState.suppressUrlSync = prevSuppress;
+    }
+  }
+
+  function createLinkSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const p1 = document.createElementNS(ns, 'path');
+    p1.setAttribute('d', 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71');
+    const p2 = document.createElementNS(ns, 'path');
+    p2.setAttribute('d', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71');
+    svg.appendChild(p1);
+    svg.appendChild(p2);
+    return svg;
+  }
+
+  function copyTextToClipboard(text) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => copyTextFallback(text));
+    }
+    return Promise.resolve(copyTextFallback(text));
+  }
+
+  function copyTextFallback(text) {
+    if (typeof document === 'undefined' || !document.body) return false;
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+      ta.remove();
+      return Boolean(ok);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function createCopyLinkBtn(word, opts = {}) {
+    const labelText = opts.label || 'Copy link';
+    const labelNode = el('span', { text: labelText });
+    const btn = el('button', {
+      type: 'button',
+      className: 'copy-link-btn',
+      title: `Copy direct link to “${word}”`,
+      'aria-label': `Copy direct link to ${word}`,
+      onClick: () => {
+        const deckKeep = appState.prefs.activeWordlist !== 'all' && getScopedWordSet().has(word)
+          ? appState.prefs.activeWordlist
+          : 'all';
+        const url = buildDeepLinkUrl({
+          mode: opts.mode || 'flashcard',
+          word,
+          deck: deckKeep,
+          wordOnly: true
+        });
+        copyTextToClipboard(url).then(ok => {
+          if (ok) {
+            btn.classList.add('is-copied');
+            labelNode.textContent = 'Copied';
+            showToast(`Link copied for “${word}”.`);
+            announce(`Copied direct link for ${word}.`);
+            setTimeout(() => {
+              if (btn.isConnected) {
+                btn.classList.remove('is-copied');
+                labelNode.textContent = labelText;
+              }
+            }, 1800);
+          } else {
+            showToast('Could not copy link automatically — copy it from the address bar.');
+          }
+        });
+      }
+    }, [createLinkSvg(), labelNode]);
+    return btn;
+  }
+
+  /* ------------------------------------------------------------------ *
    * 13. Queue, Filters & advanceAfterGrade (Zero-Skip Fix)             *
    * ------------------------------------------------------------------ */
 
@@ -3027,7 +3525,13 @@
       if (meta.ipa) topBadges.appendChild(el('span', { className: 'ipa-text', text: meta.ipa }));
 
       const frontChildren = [
-        el('div', { className: 'card-topbar' }, [topBadges, createSrsBadge(card)]),
+        el('div', { className: 'card-topbar' }, [
+          topBadges,
+          el('div', { className: 'card-topbar-right' }, [
+            createCopyLinkBtn(word),
+            createSrsBadge(card)
+          ])
+        ]),
         el('div', { className: 'front-hero' }, [
           el('h2', { className: 'headword-lg', text: word }),
           el('p', { className: 'shadow-cue', text: 'Say aloud first, then listen.' }),
@@ -3110,7 +3614,10 @@
       el('div', { className: 'back-head' }, [
         el('div', { className: 'back-head-row' }, [
           el('h2', { className: 'headword-md', text: word }),
-          createSrsBadge(card)
+          el('div', { className: 'card-topbar-right' }, [
+            createCopyLinkBtn(word),
+            createSrsBadge(card)
+          ])
         ]),
         el('div', { className: 'meta-line' }, [
           headBadges,
@@ -3213,6 +3720,7 @@
     appState.viRevealed = false;
     appState.legacyBackExpanded = false;
     renderFlashcard();
+    syncUrlState({ push: true });
   }
 
   function gradeCurrentFlashcard(word, grade) {
@@ -3232,6 +3740,7 @@
     announce(`Graded ${word} as ${['', 'Again', 'Hard', 'Good', 'Easy'][effectiveGrade]}. Next review in ${formatDuration(next.due - Date.now())}.`);
     advanceAfterGrade(word);
     renderFlashcard();
+    syncUrlState({ push: false });
   }
 
   /* ------------------------------------------------------------------ *
@@ -3300,6 +3809,7 @@
   }
 
   function getQuizFormat() {
+    if (typeof document === 'undefined') return 'choose';
     const v = document.getElementById('quizFormat')?.value;
     return (v === 'type' || v === 'dictation') ? v : 'choose';
   }
@@ -3322,6 +3832,7 @@
     appState.clozeDictationSpokenWord = null;
     appState.clozeAudioFailed = false;
     renderCloze();
+    syncUrlState({ push: true });
     if (isTypedQuiz()) document.getElementById('quizAnswer')?.focus();
   }
 
@@ -3499,8 +4010,15 @@
     }
     if (ctx.answered) badges.appendChild(createToneBadge(meta.tone));
 
+    const topRight = ctx.answered
+      ? el('div', { className: 'card-topbar-right' }, [
+          createCopyLinkBtn(word),
+          createSrsBadge(card)
+        ])
+      : createSrsBadge(card);
+
     const bodyChildren = [
-      el('div', { className: 'card-topbar' }, [badges, createSrsBadge(card)])
+      el('div', { className: 'card-topbar' }, [badges, topRight])
     ];
 
     const dictationAudioUnavailable = Boolean(ctx.dictation && !ctx.answered && !appState.audioAvailable && !appState.speechAvailable);
@@ -3648,6 +4166,20 @@
     // Elaborated corrective feedback post-response
     if (ctx.answered) {
       const isCorrect = ctx.chosen === word;
+      const audioBtns = [
+        createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${word} at normal speed (1.0×)`, true),
+        createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
+      ];
+      if (promptObj && promptObj.rawSentence && appState.speechAvailable) {
+        audioBtns.push(createAudioBtn(
+          'Sentence',
+          e => speakText(promptObj.rawSentence, e && e.shiftKey ? appState.prefs.slowRate : 1.0),
+          true,
+          `Play example sentence for ${word} using device voice (Shift+click for slow)`,
+          false,
+          true
+        ));
+      }
       const fbChildren = [
         el('div', { className: 'sentence-header' }, [
           el('p', {
@@ -3656,10 +4188,7 @@
               ? (ctx.hintUsed ? 'Correct (hint used — capped at Hard)' : 'Correct!')
               : ctx.typed ? `Target word: ${word}` : `Not quite — the answer is “${word}”`
           }),
-          el('div', { className: 'meta-line' }, [
-            createAudioBtn('Listen', () => speakText(promptObj.rawSentence || word, 1.0), true, `Play completed sentence for ${word} at normal speed`, true),
-            createAudioBtn('Slow word', () => speakWord(word, true), true, `Play ${word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
-          ])
+          el('div', { className: 'meta-line' }, audioBtns)
         ])
       ];
 
@@ -3752,11 +4281,12 @@
     appState.clozeAnswered = true;
     appState.clozeChosen = opt;
     const isCorrect = opt === appState.clozeWord;
-    if (appState.prefs.quizAutoTts && appState.clozePromptObj && appState.clozePromptObj.rawSentence) {
-      speakText(appState.clozePromptObj.rawSentence, 1.0, null, { auto: true });
+    if (appState.prefs.quizAutoTts && appState.clozeWord) {
+      speakWord(appState.clozeWord, false, null, { auto: true });
     }
     announce(isCorrect ? 'Correct answer.' : `Target word: ${appState.clozeWord}.`);
     renderCloze();
+    syncUrlState({ push: false });
   }
 
   function confirmClozeGrade(grade) {
@@ -3784,6 +4314,7 @@
       appState.clozePromptObj = null;
     }
     renderCloze();
+    syncUrlState({ push: false });
     if (isTypedQuiz() && !appState.deckComplete) {
       requestAnimationFrame(() => {
         document.getElementById('quizAnswer')?.focus();
@@ -3797,8 +4328,16 @@
 
   function startNewSprint() {
     stopSpeech();
-    appState.sprintCount += 1;
-    const words = selectSprintWords(appState.srs.cards, appState.sprintCount, Date.now());
+    const nextCount = appState.sprintCount + 1;
+    const words = selectSprintWords(appState.srs.cards, nextCount, Date.now());
+    if (words.length === 0) {
+      showToast('No words available in this deck to start a sprint.');
+      appState.sprint = null;
+      saveSprintState();
+      renderSprint();
+      return;
+    }
+    appState.sprintCount = nextCount;
     const items = words.map((w, idx) => {
       const c = getCard(w);
       let phase = 'cloze';
@@ -3838,6 +4377,14 @@
     };
 
     prepareCurrentSprintStep();
+    saveSprintState();
+    renderSprint();
+  }
+
+  function exitActiveSprint() {
+    stopSpeech();
+    appState.sprint = null;
+    saveSprintState();
     renderSprint();
   }
 
@@ -3845,6 +4392,23 @@
     const sp = appState.sprint;
     if (!sp || sp.done || sp.cursor >= sp.queue.length) return null;
     return sp.items[sp.queue[sp.cursor]];
+  }
+
+  function advanceSprintPreview(item) {
+    const sp = appState.sprint;
+    if (!sp || !item || item.phase !== 'preview') return;
+    stopSpeech();
+    item.phase = 'cloze';
+    const remainingAfter = sp.queue.length - 1 - sp.cursor;
+    if (remainingAfter > 0) {
+      // Space retrieval ~3 cards later so recall tests memory rather than 0-second echo
+      const insertAt = Math.min(sp.queue.length, sp.cursor + 4);
+      sp.queue.splice(insertAt, 0, sp.queue[sp.cursor]);
+      sp.cursor += 1;
+    }
+    prepareCurrentSprintStep();
+    saveSprintState();
+    renderSprint();
   }
 
   function prepareCurrentSprintStep() {
@@ -3881,6 +4445,10 @@
         usedIdx = 1 - idx;
         res = blankSentence(sents[usedIdx], item.word, meta, options);
       }
+      if (res.ok && !appState.readOnlyProtection) {
+        appState.srs.cards[item.word] = { ...card, lastSentIdx: usedIdx };
+        saveSrs();
+      }
       sp.clozeOptions = options;
       sp.clozePromptObj = res.ok
         ? { kind: 'sentence', blanked: res.text, rawSentence: sents[usedIdx], sentIdx: usedIdx }
@@ -3889,7 +4457,9 @@
   }
 
   function finishSprintStep(item, grade, modeUsed, hintUsed) {
+    stopSpeech();
     const sp = appState.sprint;
+    if (!sp || !item) return;
     const isRetry = item.firstAttemptDone;
     const effectiveG = hintUsed ? Math.min(grade, 2) : (modeUsed === 'cloze' && grade === 4 ? 3 : grade);
     const cleanPass = effectiveG >= 3 && !hintUsed;
@@ -3940,6 +4510,7 @@
     } else {
       prepareCurrentSprintStep();
     }
+    saveSprintState();
     renderSprint();
   }
 
@@ -3975,6 +4546,22 @@
     ]);
   }
 
+  function createSprintDeckSelect() {
+    const lists = dataset.wordlists || [];
+    if (lists.length === 0) return null;
+    const select = el('select', {
+      id: 'sprintWordlistSelect',
+      className: 'deck-select',
+      'aria-label': 'Choose deck for 10-Word Sprint',
+      onChange: e => setWordlist(e.target.value)
+    }, buildWordlistOptionNodes());
+    select.value = appState.prefs.activeWordlist;
+    return el('div', { className: 'sprint-deck-row' }, [
+      el('label', { for: 'sprintWordlistSelect', className: 'deck-select-label', text: 'Sprint deck' }),
+      select
+    ]);
+  }
+
   function renderSprint() {
     appState.renderSeq += 1;
     const mount = document.getElementById('sprintMount');
@@ -3983,17 +4570,17 @@
     if (!appState.sprint) {
       const previewCounts = computeFilterCounts();
       const activeWl = getActiveWordlistObj();
-      const deckChip = createSprintActiveDeckChip();
+      const deckPicker = createSprintDeckSelect();
       const sprintSize = Math.min(10, previewCounts.all || 10);
       updateProgressBar(0, 1);
       mount.replaceChildren(el('div', { className: 'sprint-card' }, [
         el('h2', { className: 'panel-title', text: '10-Word Sprint' }),
-        deckChip,
+        deckPicker,
         el('p', {
           className: 'definition-text',
           text: activeWl
-            ? `Focus on ${sprintSize} hand-picked words from ${activeWl.name} in ~3 minutes — mixing due reviews with new words spaced apart so look-alikes don't blur together. Any word you miss returns until it sticks.`
-            : "Focus on 10 hand-picked words in ~3 minutes — mixing due reviews with new words spaced apart so look-alikes don't blur together. Any word you miss returns until it sticks."
+            ? `Focus on ${sprintSize} hand-picked words from ${activeWl.name} in ~3 minutes — new words preview first and return for recall a few cards later, while due reviews mix right in. Any word you miss comes back until it sticks.`
+            : "Focus on 10 hand-picked words in ~3 minutes — new words preview first and return for recall a few cards later, while due reviews mix right in. Any word you miss comes back until it sticks."
         }),
         createSprintStreakNote(),
         el('div', { className: 'stats-row' }, [
@@ -4072,7 +4659,8 @@
             ]),
             el('div', { className: 'meta-line' }, [
               createAudioBtn('Listen', () => speakWord(it.word, false), true, `Play ${it.word} at normal speed`, true),
-              createAudioBtn('Slow', () => speakWord(it.word, true), true, `Play ${it.word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
+              createAudioBtn('Slow', () => speakWord(it.word, true), true, `Play ${it.word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false),
+              createCopyLinkBtn(it.word, { label: 'Link' })
             ])
           ])
         )));
@@ -4099,7 +4687,16 @@
     const header = el('div', { className: 'sprint-header' }, [
       el('div', { className: 'stage-meta' }, [
         el('span', { className: 'meta-counter', text: slotLabel }),
-        el('span', { className: 'meta-hint', text: item.phase === 'preview' ? 'Word Preview' : (item.phase === 'flashcard' ? 'Memory Recall' : 'Context Quiz') })
+        el('div', { className: 'sprint-header-actions' }, [
+          el('span', { className: 'meta-hint', text: item.phase === 'preview' ? 'Word Preview' : (item.phase === 'flashcard' ? 'Memory Recall' : 'Context Quiz') }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            text: 'Exit Sprint',
+            title: 'Return to Sprint setup',
+            onClick: exitActiveSprint
+          })
+        ])
       ]),
       pips
     ]);
@@ -4117,6 +4714,7 @@
           renderSprint();
         }
       });
+      const remainingAfter = sp.queue.length - 1 - sp.cursor;
       const bChildren = [
         el('div', { className: 'card-topbar' }, [
           el('div', { className: 'meta-badges' }, [
@@ -4124,7 +4722,10 @@
             meta.ipa ? el('span', { className: 'ipa-text', text: meta.ipa }) : null,
             createToneBadge(meta.tone)
           ]),
-          el('span', { className: 'srs-badge', text: 'New Word' })
+          el('div', { className: 'card-topbar-right' }, [
+            createCopyLinkBtn(word),
+            el('span', { className: 'srs-badge', text: 'New Word' })
+          ])
         ]),
         el('h2', { className: 'headword-md', text: word }),
         el('div', { className: 'meta-line' }, [
@@ -4153,12 +4754,8 @@
       bChildren.push(el('button', {
         type: 'button',
         className: 'btn btn-primary btn-full',
-        text: 'Quiz This Word →',
-        onClick: () => {
-          item.phase = 'cloze';
-          prepareCurrentSprintStep();
-          renderSprint();
-        }
+        text: remainingAfter > 0 ? 'Got it — Quiz in a few cards →' : 'Quiz This Word →',
+        onClick: () => advanceSprintPreview(item)
       }));
       bodyNode = el('article', { className: 'study-card is-entering' }, [
         fig,
@@ -4223,8 +4820,8 @@
           if (sp.clozeAnswered) return;
           sp.clozeAnswered = true;
           sp.clozeChosen = opt;
-          if (appState.prefs.quizAutoTts && sp.clozePromptObj && sp.clozePromptObj.rawSentence) {
-            speakText(sp.clozePromptObj.rawSentence, 1.0, null, { auto: true });
+          if (appState.prefs.quizAutoTts) {
+            speakWord(word, false, null, { auto: true });
           }
           announce(opt === word ? 'Correct answer.' : `Incorrect. The correct answer is ${word}.`);
           renderSprint();
@@ -4372,7 +4969,7 @@
 
     const activeTheme = appState.prefs.culturalTheme;
 
-    const modesCard = el('section', { className: 'about-card' }, [
+    const modesCard = el('section', { className: 'about-card', id: 'aboutModes' }, [
       el('h2', { className: 'panel-title', text: 'How vocabcards works' }),
       el('p', {
         className: 'about-lead',
@@ -4433,7 +5030,7 @@
 
     const wordlistsCard = buildAboutWordlistsSection(allCountStr);
 
-    const languageCard = el('section', { className: 'about-card' }, [
+    const languageCard = el('section', { className: 'about-card', id: 'aboutLanguage' }, [
       el('h2', { className: 'about-section-title', text: 'Cultural Themes & Native-Language Support' }),
       el('p', {
         className: 'about-body',
@@ -4530,7 +5127,7 @@
       ...makeShortcutRow([{ kbd: 'Esc' }], 'Close settings, clear search, or hide hint')
     ];
 
-    const shortcutsCard = el('section', { className: 'about-card' }, [
+    const shortcutsCard = el('section', { className: 'about-card', id: 'aboutShortcuts' }, [
       el('h2', { className: 'about-section-title', text: 'Keyboard Shortcuts' }),
       el('dl', { className: 'shortcut-grid' }, shortcutItems)
     ]);
@@ -4545,15 +5142,8 @@
   }
 
   function openAboutProgress() {
-    setMode('about');
-    requestAnimationFrame(() => {
-      const target = document.getElementById('aboutProgress');
-      if (target && typeof target.scrollIntoView === 'function') {
-        const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-          && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-      }
-    });
+    setMode('about', { section: 'progress' });
+    scrollToAboutSection('progress');
   }
 
   /* ------------------------------------------------------------------ *
@@ -4655,14 +5245,8 @@
     openQuickSearch();
   }
 
-  function populateWordlistSelect() {
-    const wrap = document.getElementById('wordlistSelectWrap');
-    const select = document.getElementById('wordlistSelect');
-    if (!select) return;
+  function buildWordlistOptionNodes() {
     const lists = dataset.wordlists || [];
-    if (wrap) wrap.hidden = lists.length === 0;
-    if (lists.length === 0) return;
-
     const nodes = [
       el('option', { value: 'all', text: `All Words (${dataset.words.length.toLocaleString()})` })
     ];
@@ -4687,8 +5271,18 @@
         el('option', { value: d.id, text: `${d.shortLabel} (${d.words.length})` })
       )));
     }
+    return nodes;
+  }
 
-    select.replaceChildren(...nodes);
+  function populateWordlistSelect() {
+    const wrap = document.getElementById('wordlistSelectWrap');
+    const select = document.getElementById('wordlistSelect');
+    if (!select) return;
+    const lists = dataset.wordlists || [];
+    if (wrap) wrap.hidden = lists.length === 0;
+    if (lists.length === 0) return;
+
+    select.replaceChildren(...buildWordlistOptionNodes());
     select.value = appState.prefs.activeWordlist;
   }
 
@@ -4774,10 +5368,13 @@
     fill.style.width = `${pct.toFixed(1)}%`;
   }
 
-  function setMode(mode) {
+  function setMode(mode, opts = {}) {
     if (!VALID_MODES.has(mode)) return;
     stopSpeech();
     appState.prefs.studyMode = mode;
+    appState.activeAboutSection = mode === 'about'
+      ? (opts.section !== undefined ? opts.section : appState.activeAboutSection)
+      : null;
     savePrefs();
 
     const tabs = [
@@ -4811,6 +5408,9 @@
     if (rail) rail.hidden = (mode === 'about');
 
     renderActiveMode();
+    if (!opts.skipUrlSync) {
+      syncUrlState({ push: !opts.replaceUrl });
+    }
   }
 
   function setWordlist(wordlistId, opts = {}) {
@@ -4832,6 +5432,7 @@
       appState.sprint = null;
       appState.clozeWord = null;
       appState.clozePromptObj = null;
+      saveSprintState();
     }
 
     savePrefs();
@@ -4861,6 +5462,7 @@
       prepareClozeQuestion(pickNextClozeWord());
     }
     renderActiveMode();
+    syncUrlState({ push: true });
   }
 
   function setFilter(filter) {
@@ -4873,6 +5475,7 @@
         appState.sprint = null;
         appState.clozeWord = null;
         appState.clozePromptObj = null;
+        saveSprintState();
         const themeCfg = getActiveThemeConfig();
         showToast(`Cleared exam deck filter to show all ${themeCfg.packFilterLabel} cards.`);
       }
@@ -4891,6 +5494,7 @@
       prepareClozeQuestion(pickNextClozeWord());
     }
     renderActiveMode();
+    syncUrlState({ push: true });
   }
 
   function renderActiveMode() {
@@ -5006,6 +5610,7 @@
         appState.sprint = null;
         appState.clozeWord = null;
         appState.clozePromptObj = null;
+        saveSprintState();
         showToast(`Switched to All Words to view “${word}”.`);
       }
       appState.prefs.activeFilter = 'all';
@@ -5224,10 +5829,13 @@
     appState.srs = { schemaVersion: SCHEMA_VERSION, migratedFromV1: false, desiredRetention: appState.prefs.desiredRetention, cards: {} };
     appState.streak = { schemaVersion: SCHEMA_VERSION, activeDates: [], dailyLog: {} };
     appState.sprint = null;
+    appState.sprintCount = 0;
     removeStorage(STORAGE_KEYS.srs);
     removeStorage(STORAGE_KEYS.streak);
+    removeStorage(STORAGE_KEYS.sprint);
     saveSrs();
     saveStreak();
+    saveSprintState();
     updateStreakUI();
     rebuildQueue(true);
     updateFilterCounts();
@@ -5236,6 +5844,7 @@
     if (btn) btn.textContent = 'Reset Progress';
     setBackupMessage('All local progress cleared.');
     renderActiveMode();
+    syncUrlState({ push: false });
   }
 
   /* ------------------------------------------------------------------ *
@@ -5410,8 +6019,8 @@
               e.preventDefault();
               sp.clozeAnswered = true;
               sp.clozeChosen = sp.clozeOptions[idx];
-              if (appState.prefs.quizAutoTts && sp.clozePromptObj && sp.clozePromptObj.rawSentence) {
-                speakText(sp.clozePromptObj.rawSentence, 1.0, null, { auto: true });
+              if (appState.prefs.quizAutoTts) {
+                speakWord(item.word, false, null, { auto: true });
               }
               announce(sp.clozeChosen === item.word ? 'Correct answer.' : `Incorrect. The correct answer is ${item.word}.`);
               renderSprint();
@@ -5497,9 +6106,7 @@
       } else if (item.phase === 'preview') {
         if (key === 'Enter' || key === ' ') {
           e.preventDefault();
-          item.phase = 'cloze';
-          prepareCurrentSprintStep();
-          renderSprint();
+          advanceSprintPreview(item);
         } else if (low === 's') {
           e.preventDefault();
           speakWord(item.word, e.shiftKey);
@@ -5586,6 +6193,7 @@
       if (appState.prefs.studyMode === 'cloze') prepareClozeQuestion(pickNextClozeWord());
       showToast('Deck shuffled.');
       renderActiveMode();
+      syncUrlState({ push: false });
     });
 
     const searchInput = document.getElementById('searchInput');
@@ -5638,6 +6246,7 @@
         prepareCurrentSprintStep();
       }
       renderActiveMode();
+      syncUrlState({ push: true });
     });
     document.getElementById('prefTheme')?.addEventListener('change', e => {
       appState.prefs.theme = VALID_THEMES.has(e.target.value) ? e.target.value : 'auto';
@@ -5657,6 +6266,7 @@
       if (appState.prefs.studyMode === 'cloze') prepareClozeQuestion(pickNextClozeWord());
       updateFilterCounts();
       renderActiveMode();
+      syncUrlState({ push: false });
     });
     document.getElementById('prefSlowRate')?.addEventListener('change', e => {
       const val = Number(e.target.value);
@@ -5698,9 +6308,29 @@
 
     document.addEventListener('keydown', handleGlobalKeydown);
 
+    // Browser Back/Forward deep-link navigation
+    window.addEventListener('popstate', () => {
+      const link = parseDeepLink(window.location.search, window.location.hash);
+      if (link.hasAny) {
+        applyDeepLink(link, { fromPopstate: true });
+      } else {
+        applyDeepLink({
+          hasAny: true,
+          mode: 'flashcard',
+          word: null,
+          rawWord: null,
+          deck: 'all',
+          filter: 'all',
+          format: 'choose',
+          theme: null,
+          section: null
+        }, { fromPopstate: true });
+      }
+    });
+
     // Cross-tab storage sync
     window.addEventListener('storage', e => {
-      if (e.key === STORAGE_KEYS.srs || e.key === STORAGE_KEYS.streak || e.key === STORAGE_KEYS.prefs) {
+      if (e.key === STORAGE_KEYS.srs || e.key === STORAGE_KEYS.streak || e.key === STORAGE_KEYS.prefs || e.key === STORAGE_KEYS.sprint) {
         const curWord = appState.queue[appState.idx] || null;
         loadAllState();
         applyTheme();
@@ -5822,10 +6452,16 @@
           applyTheme();
           updateStreakUI();
           populateWordlistSelect();
-          rebuildQueue(true);
-          updateFilterCounts();
-          renderBanners();
-          renderActiveMode();
+          if (appState.initialDeepLink && appState.initialDeepLink.hasAny) {
+            applyDeepLink(appState.initialDeepLink);
+            syncUrlState({ push: false });
+          } else {
+            rebuildQueue(true);
+            updateFilterCounts();
+            renderBanners();
+            renderActiveMode();
+            syncUrlState({ push: false });
+          }
           showToast('Restored your saved progress from local backup.');
           return;
         }
@@ -5883,7 +6519,19 @@
     updateFilterCounts();
     renderBanners();
     wireEvents();
-    setMode(appState.prefs.studyMode);
+
+    const initialLink = typeof window !== 'undefined' && window.location
+      ? parseDeepLink(window.location.search, window.location.hash)
+      : { hasAny: false };
+    appState.initialDeepLink = initialLink;
+
+    if (initialLink.hasAny) {
+      applyDeepLink(initialLink);
+      syncUrlState({ push: false });
+    } else {
+      setMode(appState.prefs.studyMode, { replaceUrl: true });
+    }
+
     hydrateFromIdbIfNeeded(hadLocalSrs);
     initPwa();
   }
@@ -5900,6 +6548,10 @@
       getActiveWordlistObj,
       getScopedWords,
       validatePrefs,
+      validateSprintRecord,
+      resolveWordParam,
+      parseDeepLink,
+      buildDeepLinkUrl,
       getMeta,
       getDef,
       getSentences,
