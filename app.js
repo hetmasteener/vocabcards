@@ -1166,6 +1166,48 @@
     return s;
   }
 
+  const DEF_STOP_WORDS = new Set([
+    'about', 'after', 'again', 'against', 'almost', 'alone', 'along', 'already', 'always',
+    'among', 'another', 'around', 'because', 'become', 'becomes', 'before', 'being', 'between',
+    'beyond', 'cannot', 'cause', 'caused', 'causes', 'causing', 'certain', 'change', 'clear',
+    'close', 'comes', 'coming', 'common', 'could', 'doing', 'during', 'either', 'enough',
+    'especially', 'every', 'excessive', 'extreme', 'feeling', 'first', 'found', 'given', 'giving',
+    'going', 'great', 'group', 'having', 'highly', 'human', 'ideas', 'important', 'instead',
+    'large', 'later', 'least', 'likely', 'little', 'longer', 'made', 'make', 'makes', 'making',
+    'manner', 'marked', 'means', 'might', 'more', 'most', 'much', 'must', 'nature', 'nearly',
+    'never', 'nothing', 'object', 'often', 'order', 'other', 'others', 'particular', 'people',
+    'person', 'place', 'point', 'position', 'possible', 'power', 'present', 'public', 'quality',
+    'rather', 'really', 'related', 'result', 'right', 'sense', 'several', 'should', 'shown',
+    'showing', 'shows', 'similar', 'since', 'situation', 'small', 'social', 'someone', 'something',
+    'speech', 'state', 'still', 'strong', 'style', 'subject', 'sudden', 'suddenly', 'system',
+    'taken', 'taking', 'tending', 'their', 'there', 'these', 'thing', 'things', 'think', 'those',
+    'though', 'through', 'times', 'together', 'toward', 'towards', 'under', 'until', 'using',
+    'usually', 'value', 'various', 'where', 'which', 'while', 'whose', 'within', 'without',
+    'words', 'world', 'would', 'writing', 'young'
+  ]);
+
+  function buildDefKeywordSet(word) {
+    const def = getDef(word);
+    const s = new Set();
+    if (!def) return s;
+    const tokens = foldVi(def).split(/[^a-z]+/);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.length >= 5 && !DEF_STOP_WORDS.has(tok)) {
+        s.add(tok);
+      }
+    }
+    return s;
+  }
+
+  function countOverlap(a, b) {
+    let n = 0;
+    for (const x of a) {
+      if (b.has(x)) n += 1;
+    }
+    return n;
+  }
+
   function setsOverlap(a, b) {
     for (const x of a) {
       if (b.has(x)) return true;
@@ -1178,6 +1220,7 @@
     const targetFold = foldVi(word);
     const targetTtsFold = meta.ttsText ? foldVi(meta.ttsText) : null;
     const targetSyns = buildSynSet(meta);
+    const targetDefKeys = buildDefKeywordSet(word);
     const targetShape = getShape(word);
     const hasPos = Boolean(meta.pos);
 
@@ -1200,7 +1243,7 @@
     const picked = [];
     const pickedSet = new Set();
 
-    function runPass(enforceSynOverlap, enforceSynform) {
+    function runPass(enforceSynOverlap, enforceSynform, enforceDefSep) {
       if (picked.length >= 3) return;
       const tiers = [
         (c, cm) => hasPos && cm.pos === meta.pos && cm.tone === meta.tone && getShape(c) === targetShape,
@@ -1219,6 +1262,7 @@
           const cm = getMeta(c);
           if (!pred(c, cm)) continue;
           if (enforceSynOverlap && setsOverlap(targetSyns, buildSynSet(cm))) continue;
+          if (enforceDefSep && targetDefKeys.size > 0 && countOverlap(targetDefKeys, buildDefKeywordSet(c)) >= 2) continue;
           if (enforceSynform && hasSynformConflict(word, c)) continue;
           picked.push(c);
           pickedSet.add(c);
@@ -1226,10 +1270,10 @@
       }
     }
 
-    // Pass 1: strict soft exclusions; Pass 2: relax synform; Pass 3: relax shared synonym overlap
-    runPass(true, true);
-    runPass(true, false);
-    runPass(false, false);
+    // Pass 1: strict exclusions (synonym + definition separation + synform); Pass 2: relax synform & def overlap; Pass 3: relax shared synonyms
+    runPass(true, true, true);
+    runPass(true, false, false);
+    runPass(false, false, false);
 
     return picked;
   }
@@ -1422,6 +1466,7 @@
     clozeAnswered: false,
     clozeChosen: null,
     clozeDraft: '',
+    clozeNudge: null,
     clozeDictationSpokenWord: null,
     clozeAudioFailed: false,
     clozeHintLevel: 0,
@@ -3801,6 +3846,7 @@
     appState.clozeAnswered = false;
     appState.clozeChosen = null;
     appState.clozeDraft = '';
+    appState.clozeNudge = null;
     appState.clozeDictationSpokenWord = null;
     appState.clozeAudioFailed = false;
     appState.clozeHintLevel = 0;
@@ -3829,6 +3875,7 @@
       fmtEl.value = nextFmt;
     }
     stopSpeech();
+    appState.clozeNudge = null;
     appState.clozeDictationSpokenWord = null;
     appState.clozeAudioFailed = false;
     renderCloze();
@@ -3850,6 +3897,84 @@
       if (answer === normalizeAnswer(candidates[i])) return true;
     }
     return false;
+  }
+
+  function getSafeDefinitionClue(word, meta) {
+    const rawDef = getDef(word);
+    if (!rawDef) return '';
+    const re = buildUnicodeMatcher(getCandidateForms(word, meta));
+    return re ? rawDef.replace(re, '_____') : rawDef;
+  }
+
+  function formatCompactDef(rawDef) {
+    const s = String(rawDef || '').trim().replace(/\.$/, '');
+    if (!s) return '';
+    const lowered = s.length > 1 && /^[A-Z][a-z]/.test(s) ? (s[0].toLowerCase() + s.slice(1)) : s;
+    return lowered.length > 92 ? lowered.slice(0, 89).trimEnd() + '…' : lowered;
+  }
+
+  function evaluateTypedAttempt(rawValue, word, meta, opts = {}) {
+    const trimmed = String(rawValue || '').trim();
+    const norm = normalizeAnswer(trimmed);
+    if (!norm) return { status: 'empty' };
+
+    const targetNorm = normalizeAnswer(word);
+    if (opts.dictation) {
+      return norm === targetNorm ? { status: 'exact' } : { status: 'wrong' };
+    }
+
+    if (isAcceptedTypedAnswer(trimmed, word, meta)) {
+      return { status: 'exact' };
+    }
+
+    const prevNudge = opts.prevNudgeAnswer || '';
+    if (norm === prevNudge) {
+      return { status: 'wrong' };
+    }
+
+    const firstLetter = word.slice(0, 1).toUpperCase();
+    const cueSuffix = `(starts with “${firstLetter}”, ${word.length} letters), or click Show answer.`;
+
+    // 1. Check listed synonyms & reciprocal/overlapping synonym sets
+    const targetSyns = buildSynSet(meta);
+    const altWord = resolveWordParam(trimmed);
+    const altMeta = altWord ? getMeta(altWord) : null;
+    const altSyns = altMeta ? buildSynSet(altMeta) : new Set();
+
+    const isSynonymMatch = targetSyns.has(norm)
+      || (altWord && altWord !== word && (altSyns.has(targetNorm) || setsOverlap(targetSyns, altSyns)));
+    if (isSynonymMatch) {
+      return {
+        status: 'nudge',
+        kind: 'synonym',
+        answer: norm,
+        message: `Close — “${trimmed}” is a synonym! Try the target word from this deck ${cueSuffix}`
+      };
+    }
+
+    // 2. Check near-fit in-deck word with matching POS and tone (e.g. aghast vs abashed)
+    if (altWord && altWord !== word && altMeta && meta.pos && altMeta.pos === meta.pos && altMeta.tone === meta.tone) {
+      const compactDef = formatCompactDef(getDef(altWord));
+      const nuance = compactDef ? ` means “${compactDef}” — close in tone, but` : ' is close in tone, but';
+      return {
+        status: 'nudge',
+        kind: 'nearfit',
+        answer: norm,
+        message: `“${altWord}”${nuance} try the word matching the meaning above ${cueSuffix}`
+      };
+    }
+
+    // 3. Check single-character typo on non-deck spelling
+    if (word.length >= 6 && !altWord && levenshtein(norm, targetNorm) === 1) {
+      return {
+        status: 'nudge',
+        kind: 'typo',
+        answer: norm,
+        message: `Almost — check your spelling of “${trimmed}” and try again.`
+      };
+    }
+
+    return { status: 'wrong' };
   }
 
   function renderCloze() {
@@ -3952,6 +4077,17 @@
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
       typed: isTypedQuiz(),
       dictation,
+      nudge: appState.clozeNudge,
+      onNudge: nudgeObj => {
+        appState.clozeNudge = nudgeObj;
+        announce(nudgeObj.message);
+        renderCloze();
+        const inputEl = document.getElementById('quizAnswer');
+        if (inputEl) {
+          inputEl.focus();
+          inputEl.select();
+        }
+      },
       audioFailed: appState.clozeAudioFailed,
       onAudioFail,
       onSwitchFormat: setQuizFormat,
@@ -4062,6 +4198,17 @@
         promptEl.textContent = `Which word means: ${promptObj ? promptObj.defText : getDef(word)}`;
       }
       bodyChildren.push(promptEl);
+
+      // In Type mode, anchor the blank with the target meaning so open fill-in-the-blank is unambiguous
+      if (ctx.typed && !ctx.dictation && !ctx.answered && promptObj && promptObj.kind === 'sentence') {
+        const clueDef = getSafeDefinitionClue(word, meta);
+        if (clueDef) {
+          bodyChildren.push(el('div', { className: 'typed-meaning-clue' }, [
+            el('span', { className: 'field-label', text: 'Target meaning' }),
+            el('p', { className: 'typed-meaning-text', text: clueDef })
+          ]));
+        }
+      }
     }
 
     // Low-leak progressive hints (pre-response only)
@@ -4117,23 +4264,33 @@
         autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done', value: appState.clozeDraft,
         onInput: e => { appState.clozeDraft = e.target.value; }
       });
-      bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
-        e.preventDefault();
-        const trimmed = input.value.trim();
-        if (normalizeAnswer(trimmed)) {
-          const matched = ctx.dictation
-            ? normalizeAnswer(trimmed) === normalizeAnswer(word)
-            : isAcceptedTypedAnswer(trimmed, word, meta);
-          ctx.onPick(matched ? word : trimmed);
-        }
-      } }, [
+      const formChildren = [
+        ctx.nudge && ctx.nudge.message
+          ? el('p', { className: 'typed-nudge-box', role: 'status', text: ctx.nudge.message })
+          : null,
         el('label', { for: input.id, text: ctx.dictation ? 'Type what you hear' : 'Type the missing English word' }),
         input,
         el('div', { className: 'hint-actions' }, [
           el('button', { type: 'submit', className: 'btn btn-primary', text: 'Check' }),
           el('button', { type: 'button', className: 'btn btn-secondary', text: 'Show answer', onClick: () => ctx.onPick('') })
         ])
-      ]));
+      ];
+      bodyChildren.push(el('form', { className: 'typed-answer', onSubmit: e => {
+        e.preventDefault();
+        const trimmed = input.value.trim();
+        const evalRes = evaluateTypedAttempt(trimmed, word, meta, {
+          dictation: Boolean(ctx.dictation),
+          prevNudgeAnswer: ctx.nudge ? ctx.nudge.answer : ''
+        });
+        if (evalRes.status === 'empty') return;
+        if (evalRes.status === 'exact') {
+          ctx.onPick(word);
+        } else if (evalRes.status === 'nudge' && typeof ctx.onNudge === 'function') {
+          ctx.onNudge({ kind: evalRes.kind, answer: evalRes.answer, message: evalRes.message });
+        } else {
+          ctx.onPick(trimmed);
+        }
+      } }, formChildren));
     } else if (!ctx.typed) {
       // 4-option choice fieldset
       const grid = el('div', { className: 'cloze-grid' }, options.map((opt, idx) => {
@@ -4278,6 +4435,7 @@
 
   function handleClozePick(opt) {
     if (appState.clozeAnswered || !appState.clozeWord) return;
+    appState.clozeNudge = null;
     appState.clozeAnswered = true;
     appState.clozeChosen = opt;
     const isCorrect = opt === appState.clozeWord;
@@ -6580,6 +6738,8 @@
       hasResidualLeak,
       getShape,
       pickDistractors,
+      getSafeDefinitionClue,
+      evaluateTypedAttempt,
       buildSmartOrder,
       selectSprintWords,
       validateSrsEnvelope,
