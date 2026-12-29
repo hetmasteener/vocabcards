@@ -2744,7 +2744,7 @@ kbd {
   }
 }
 
-/* Pedagogical Review Improvements: Direction, Links, Confusables & Layout Polish */
+/* Research-Backed Pedagogical Improvements: Direction, Form Notes & Layout Polish */
 .stage-meta-right {
   display: inline-flex;
   align-items: center;
@@ -2760,20 +2760,6 @@ kbd {
   line-height: 1.45;
   color: var(--ink);
   max-width: 36ch;
-}
-
-.syn-chip.is-link {
-  cursor: pointer;
-  font: inherit;
-  font-size: 0.8rem;
-  color: var(--accent-ink);
-  border-color: var(--border-strong);
-  transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial), color var(--dur-fast) var(--ease-editorial);
-}
-
-.syn-chip.is-link:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
 }
 
 .lemma-chip {

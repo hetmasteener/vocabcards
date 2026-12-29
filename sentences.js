@@ -1,6 +1,6 @@
 const SENTENCES = {
   "abase": [
-    "After the leaked treaty, the disgraced envoy chose to abase himself before the hostile tribunal, kneeling in public and pleading desperately for leniency.",
+    "After the leaked treaty, the disgraced diplomat chose to abase himself before the hostile court, kneeling in public and pleading desperately for mercy.",
     "After missing the delivery deadline, a desperate contractor abased himself before the stern developer in Ho Chi Minh City, bowing and pleading while colleagues looked away."
   ],
   "abashed": [
@@ -625,7 +625,7 @@ const SENTENCES = {
   ],
   "bowdlerize": [
     "Literature professors objected when the publisher tried to bowdlerize war letters in the textbook, arguing honesty required keeping harsh phrasing intact.",
-    "Inside the heritage publishing archive, a prudish censor used brass scissors and an ink roller to bowdlerize candid wartime passages as the dismayed historian protested."
+    "Inside the heritage publishing archive, a strict editor used brass scissors and an ink roller to bowdlerize candid wartime passages as the dismayed historian protested."
   ],
   "bravado": [
     "Beneath the challenger's televised bravado, coaches noticed nervous pacing and rushed footwork during the final rounds of sparring.",
@@ -2536,7 +2536,7 @@ const SENTENCES = {
     "My parents insisted it was kismet that their families moved to the same Melbourne suburb thirty years after losing touch in Hải Phòng."
   ],
   "kowtow": [
-    "Hoping to secure a lucrative board seat, the anxious executive hurried to kowtow to senior shareholders and praise every flawed quarterly forecast.",
+    "Hoping to secure a top board seat, the anxious executive hurried to kowtow to senior shareholders and praise every flawed quarterly forecast.",
     "To keep the school's funding, the administrator in Đà Nẵng kowtowed to a wealthy donor, bowing low with tea and agreeing to every demand."
   ],
   "lachrymose": [
@@ -2849,7 +2849,7 @@ const SENTENCES = {
   ],
   "morbid": [
     "Tourists gathered along the barrier out of morbid curiosity after the historic wooden bridge caught fire overnight.",
-    "Driven by morbid curiosity after the bridge fire, rain-soaked onlookers crowded the cordoned wooden railing raising phones eagerly to stare at the blackened wreckage."
+    "Driven by morbid curiosity after the bridge fire, rain-soaked onlookers crowded the roped-off wooden railing, raising phones eagerly to stare at the blackened wreckage."
   ],
   "mordant": [
     "The columnist's mordant review stripped away the launch event's slogans in three brisk, devastating paragraphs.",
@@ -4800,7 +4800,7 @@ const SENTENCES = {
     "Community credit unions in An Giang expanded microloans specifically to shield smallholder farmers from usurious informal lenders."
   ],
   "usurp": [
-    "During the leadership vacuum, the ambitious treasurer tried to usurp the board chair's authority by issuing binding budget mandates without trustee approval.",
+    "During the leadership vacuum, the ambitious treasurer tried to usurp the board chair's authority by issuing binding budget orders without trustee approval.",
     "During the Hanoi studio review, the overstepping manager tried to usurp the lead architect's role by taking the head chair and seizing the model."
   ],
   "utilitarian": [
@@ -4949,7 +4949,7 @@ const SENTENCES = {
   ],
   "voyeur": [
     "Critics argued that round-the-clock celebrity tracking feeds turned ordinary readers into passive voyeurs of someone else's grief.",
-    "Crouching behind louvered shutters on his Hanoi balcony, the nosy neighbor acted like a voyeur, peering through binoculars into a grieving family's lit living room."
+    "Crouching behind wooden shutters on his Hanoi balcony, the nosy neighbor acted like a voyeur, peering through binoculars into a grieving family's lit living room."
   ],
   "waffle": [
     "Pressed on whether taxes would rise, the candidate continued to waffle through three vague pledges that answered nothing directly.",

@@ -3884,21 +3884,7 @@
       if (meta.synonyms.length > 0) {
         cs.appendChild(el('div', { className: 'meta-line' }, [
           el('span', { className: 'field-label', text: 'Synonyms' }),
-          ...meta.synonyms.map(s => {
-            const synWord = resolveWordParam(s);
-            if (synWord && dataset.wordSet.has(synWord) && synWord !== word) {
-              const synDisplay = getDisplayWord(synWord);
-              const compact = formatCompactDef(getDisplayDef(synWord));
-              return el('button', {
-                type: 'button',
-                className: 'syn-chip is-link',
-                title: compact ? `${synDisplay}: ${compact}` : `Open card for ${synDisplay}`,
-                text: s,
-                onClick: () => jumpToWord(synWord)
-              });
-            }
-            return el('span', { className: 'syn-chip', text: s });
-          })
+          ...meta.synonyms.map(s => el('span', { className: 'syn-chip', text: s }))
         ]));
       }
       bodyChildren.push(cs);
@@ -4048,7 +4034,7 @@
 
     const promptObj = blankRes.ok
       ? { kind: 'sentence', blanked: blankRes.text, rawSentence: sents[chosenIdx], sentIdx: chosenIdx }
-      : { kind: 'definition', defText: getDef(word) || 'Select the word matching this entry.', rawSentence: s0 || s1, sentIdx: 0 };
+      : { kind: 'definition', defText: getDisplayDef(word) || 'Select the word matching this entry.', rawSentence: s0 || s1, sentIdx: 0 };
 
     if (!appState.readOnlyProtection && (forceAdvance || appState.clozeWord !== word)) {
       const updated = { ...card, lastSentIdx: chosenIdx };
@@ -4224,24 +4210,24 @@
         status: 'nudge',
         kind: 'synonym',
         answer: norm,
-        message: `Close — “${trimmed}” is a synonym! Try the target word from this deck ${cueSuffix}`
+        message: `“${trimmed}” fits the meaning — try this card's target word ${cueSuffix}`
       };
     }
 
     // 2. Check near-fit in-deck word with matching POS and tone (e.g. aghast vs abashed)
     if (altWord && altWord !== word && altMeta && meta.pos && altMeta.pos === meta.pos && altMeta.tone === meta.tone) {
-      const compactDef = formatCompactDef(getDef(altWord));
+      const compactDef = formatCompactDef(getDisplayDef(altWord));
       const nuance = compactDef ? ` means “${compactDef}” — close in tone, but` : ' is close in tone, but';
       return {
         status: 'nudge',
         kind: 'nearfit',
         answer: norm,
-        message: `“${altWord}”${nuance} try the word matching the meaning above ${cueSuffix}`
+        message: `“${getDisplayWord(altWord)}”${nuance} try the word matching the meaning above ${cueSuffix}`
       };
     }
 
     // 3. Check single-character typo on non-deck spelling
-    if (word.length >= 6 && !altWord && levenshtein(norm, targetNorm) === 1) {
+    if (displayWord.length >= 6 && !altWord && levenshtein(norm, targetNorm) === 1) {
       return {
         status: 'nudge',
         kind: 'typo',
