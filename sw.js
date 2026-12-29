@@ -1,10 +1,10 @@
 /* vocabcards Service Worker — Offline-first app shell + lazy WebP media cache */
 'use strict';
 
-const CORE_CACHE = 'vocabcards-core-v8';
-const MEDIA_CACHE = 'vocabcards-media-v2';
+const CORE_CACHE = 'vocabcards-core-v10';
+const MEDIA_CACHE = 'vocabcards-media-v3';
 const AUDIO_CACHE = 'vocabcards-audio-v4';
-const EXTRA_AUDIO_CACHE = 'vocabcards-audio-extra-v1';
+const EXTRA_AUDIO_CACHE = 'vocabcards-audio-extra-v2';
 const MAX_MEDIA_ENTRIES = 320;
 const MAX_AUDIO_ENTRIES = 1300;
 const MAX_EXTRA_AUDIO_ENTRIES = 600;
@@ -181,14 +181,15 @@ self.addEventListener('fetch', event => {
 
   // 3. Illustrations (.webp under images/): cache-first with bounded lazy caching
   if (url.pathname.includes('/images/') && url.pathname.endsWith('.webp')) {
+    const cacheKey = new Request(url.href, { method: 'GET' });
     event.respondWith(
       caches.open(MEDIA_CACHE).then(async cache => {
-        const hit = await cache.match(req);
+        const hit = await cache.match(cacheKey);
         if (hit) return hit;
         try {
-          const resp = await fetch(req);
+          const resp = await fetch(cacheKey, { cache: 'no-cache' });
           if (resp && resp.ok) {
-            cache.put(req, resp.clone()).then(() => trimCache(cache, MAX_MEDIA_ENTRIES)).catch(() => {});
+            cache.put(cacheKey, resp.clone()).then(() => trimCache(cache, MAX_MEDIA_ENTRIES)).catch(() => {});
           }
           return resp;
         } catch (_err) {

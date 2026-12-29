@@ -145,7 +145,7 @@
           <button type="button" class="subtle-btn" id="shuffleBtn" aria-label="Shuffle active deck">
             Shuffle
           </button>
-          <button type="button" class="filter-pill" data-filter="illustrated" aria-pressed="false">
+          <button type="button" class="filter-pill" id="illustratedFilterBtn" data-filter="illustrated" aria-pressed="false">
             New Art <span class="pill-count" id="countIllustrated">0</span>
           </button>
           <button type="button" class="filter-pill" id="themePackFilterBtn" data-filter="themePack" aria-pressed="false" hidden>
@@ -164,7 +164,16 @@
     <section class="mode-panel" id="panelFlashcard" role="tabpanel" aria-labelledby="tabFlashcard">
       <div class="stage-meta">
         <span class="meta-counter" id="cardCounter">0 / 0</span>
-        <span class="meta-hint">Space to flip · 1–4 to grade</span>
+        <div class="stage-meta-right">
+          <label class="quiz-format-control">
+            <span class="quiz-format-label">Prompt</span>
+            <select id="cardDirection" class="quiz-format-select">
+              <option value="word">Word → Meaning</option>
+              <option value="meaning">Meaning → Word</option>
+            </select>
+          </label>
+          <span class="meta-hint">Space to flip · 1–4 to grade</span>
+        </div>
       </div>
       <div id="flashcardMount" class="stage-mount"></div>
     </section>
