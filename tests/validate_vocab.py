@@ -1323,24 +1323,31 @@ def check_pwa(report: Report) -> None:
             report.fail("pwa", "index.html missing apple-mobile-web-app-capable meta tag")
 
 
-def check_audio(words: list[str], report: Report) -> None:
-    """Validate pre-recorded neural headword MP3 clips in audio/words/."""
-    if not AUDIO_WORDS_DIR.exists():
-        report.fail("audio", "Missing audio/words/ directory")
+def _validate_mp3_dir(
+    directory: Path,
+    expected_words: list[str],
+    label: str,
+    report: Report,
+) -> None:
+    if not directory.exists():
+        report.fail("audio", f"Missing {label} directory ({directory.relative_to(ROOT)})")
         return
 
-    expected = {f"{w}.mp3" for w in words}
-    actual_files = {p.name: p for p in AUDIO_WORDS_DIR.iterdir() if p.is_file()}
+    expected = {f"{unicodedata.normalize('NFC', w)}.mp3" for w in expected_words}
+    actual_files = {p.name: p for p in directory.iterdir() if p.is_file()}
 
     missing = sorted(expected - set(actual_files.keys()))
     extra = sorted(set(actual_files.keys()) - expected)
     if missing:
-        report.fail("audio", f"Missing {len(missing)} word audio file(s), e.g. {missing[:5]}")
+        report.fail("audio", f"{label}: missing {len(missing)} MP3 file(s), e.g. {missing[:5]}")
     if extra:
-        report.fail("audio", f"Found {len(extra)} stray file(s) in audio/words/, e.g. {extra[:5]}")
+        report.fail("audio", f"{label}: found {len(extra)} stray file(s), e.g. {extra[:5]}")
 
     bad_clips: list[str] = []
     for name in sorted(expected & set(actual_files.keys())):
+        if not unicodedata.is_normalized("NFC", name):
+            bad_clips.append(f"{name} (not NFC)")
+            continue
         p = actual_files[name]
         size = p.stat().st_size
         if size < 1200:
@@ -1352,7 +1359,81 @@ def check_audio(words: list[str], report: Report) -> None:
         if not valid_mp3:
             bad_clips.append(f"{name} (invalid MP3 header {hdr!r})")
     if bad_clips:
-        report.fail("audio", f"{len(bad_clips)} invalid MP3 clip(s): {bad_clips[:5]}")
+        report.fail("audio", f"{label}: {len(bad_clips)} invalid MP3 clip(s): {bad_clips[:5]}")
+
+
+def check_audio(words: list[str], lexicon: list[dict[str, Any]], report: Report) -> None:
+    """Validate pre-recorded headword, collocation, and sentence MP3 clips plus timings.json."""
+    _validate_mp3_dir(AUDIO_WORDS_DIR, words, "audio/words", report)
+    _validate_mp3_dir(ROOT / "audio" / "collocations", words, "audio/collocations", report)
+
+    sents_dir = ROOT / "audio" / "sentences"
+    _validate_mp3_dir(sents_dir / "global", words, "audio/sentences/global", report)
+    _validate_mp3_dir(sents_dir / "vi", words, "audio/sentences/vi", report)
+
+    expected_sentences: dict[str, dict[str, str]] = {
+        "global": {unicodedata.normalize("NFC", e["word"]): e.get("s_global", "") for e in lexicon if isinstance(e, dict)},
+        "vi": {unicodedata.normalize("NFC", e["word"]): e.get("s_viet", "") for e in lexicon if isinstance(e, dict)},
+    }
+    for lang in THEME_PACK_LANGS:
+        pack_path = PACKS_DIR / f"{lang}.json"
+        if pack_path.exists():
+            raw_pack = json.loads(pack_path.read_text(encoding="utf-8"))
+            pack_words = [unicodedata.normalize("NFC", e["word"]) for e in raw_pack]
+            _validate_mp3_dir(sents_dir / lang, pack_words, f"audio/sentences/{lang}", report)
+            expected_sentences[lang] = {
+                unicodedata.normalize("NFC", e["word"]): e.get("sentence", "") for e in raw_pack
+            }
+
+    timings_path = sents_dir / "timings.json"
+    if not timings_path.exists():
+        report.fail("audio", "Missing audio/sentences/timings.json")
+        return
+    raw_bytes = timings_path.read_bytes()
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        report.fail("audio", "audio/sentences/timings.json has UTF-8 BOM")
+    if b"\r\n" in raw_bytes:
+        report.fail("audio", "audio/sentences/timings.json has CRLF line endings")
+    try:
+        timings = json.loads(raw_bytes.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        report.fail("audio", f"audio/sentences/timings.json invalid JSON: {exc}")
+        return
+    if not isinstance(timings, dict) or timings.get("v") != 1 or timings.get("unit") != "cs":
+        report.fail("audio", "audio/sentences/timings.json must have v=1 and unit='cs'")
+        return
+
+    for track, sent_map in expected_sentences.items():
+        tmap = timings.get(track)
+        if not isinstance(tmap, dict):
+            report.fail("audio", f"timings.json missing track object {track!r}")
+            continue
+        missing_keys = sorted(set(sent_map.keys()) - set(tmap.keys()))
+        extra_keys = sorted(set(tmap.keys()) - set(sent_map.keys()))
+        if missing_keys:
+            report.fail("audio", f"timings.json[{track}]: missing {len(missing_keys)} key(s), e.g. {missing_keys[:5]}")
+        if extra_keys:
+            report.fail("audio", f"timings.json[{track}]: unexpected {len(extra_keys)} key(s), e.g. {extra_keys[:5]}")
+        bad_spans = 0
+        for w, sent in sent_map.items():
+            arr = tmap.get(w)
+            if arr is None:
+                continue
+            expected_len = 2 * len(sent.strip().split())
+            if not isinstance(arr, list) or len(arr) != expected_len:
+                bad_spans += 1
+                if bad_spans <= 5:
+                    got_len = len(arr) if isinstance(arr, list) else type(arr).__name__
+                    report.fail("audio", f"timings.json[{track}][{w!r}]: length {got_len} != {expected_len}")
+                continue
+            for idx_n, val in enumerate(arr):
+                if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                    bad_spans += 1
+                    if bad_spans <= 5:
+                        report.fail("audio", f"timings.json[{track}][{w!r}][{idx_n}]: invalid centisecond {val!r}")
+                    break
+        if bad_spans > 5:
+            report.fail("audio", f"timings.json[{track}]: ... and {bad_spans - 5} more span errors")
 
 
 def check_static_safety(report: Report) -> None:
@@ -1763,7 +1844,7 @@ def main() -> int:
     check_theme_packs(words, lexicon, report)
     check_wordlists(words, report)
     check_pwa(report)
-    check_audio(words, report)
+    check_audio(words, lexicon, report)
 
     # 6. Node 22 blanker parity + app.js syntax
     if lexicon:

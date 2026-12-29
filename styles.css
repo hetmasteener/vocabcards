@@ -1234,6 +1234,30 @@ button {
   color: var(--accent-ink);
 }
 
+.colloc-audio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 11px;
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial);
+}
+
+.colloc-audio-btn:hover:not(:disabled),
+.colloc-audio-btn.is-speaking {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.colloc-audio-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .syn-chip {
   font-size: 0.8rem;
   padding: 2px 9px;
@@ -1273,6 +1297,25 @@ button {
   font-size: 0.94rem;
   line-height: 1.58;
   color: var(--ink);
+}
+
+.spoken-word {
+  border-radius: 3px;
+  transition: background-color 90ms linear, box-shadow 90ms linear;
+}
+
+.spoken-word.is-spoken-word {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.spoken-word.is-spoken-word mark.hl {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
 }
 
 mark.hl {
@@ -2473,6 +2516,7 @@ kbd {
   .filter-pill,
   .btn-sm,
   .audio-btn-sm,
+  .colloc-audio-btn,
   .active-deck-chip {
     min-height: 44px;
     min-width: 44px;

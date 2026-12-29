@@ -1589,6 +1589,11 @@
     speechAvoidVoiceProp: false,
     speechActiveBtn: null,
     lastAudioTriggerBtn: null,
+    sentenceTimings: null,
+    sentenceTimingsPromise: null,
+    activeWordSpans: null,
+    activeSpokenWordIdx: -1,
+    speechRafId: null,
     toastTimer: null,
     deferredInstallPrompt: null,
     swReady: false,
@@ -2177,6 +2182,52 @@
     container.replaceChildren(frag);
   }
 
+  function renderSpeakableSentenceText(container, text, ranges) {
+    const safeText = typeof text === 'string' ? text : '';
+    const safeRanges = Array.isArray(ranges) ? ranges : [];
+    const frag = document.createDocumentFragment();
+    const tokenRe = /\S+/g;
+    let prevEnd = 0;
+    let wordIdx = 0;
+    let match;
+    while ((match = tokenRe.exec(safeText)) !== null) {
+      const tokStart = match.index;
+      const tokEnd = tokStart + match[0].length;
+      if (tokStart > prevEnd) {
+        frag.appendChild(document.createTextNode(safeText.slice(prevEnd, tokStart)));
+      }
+      const span = document.createElement('span');
+      span.className = 'spoken-word';
+      span.dataset.widx = String(wordIdx);
+
+      let innerCursor = tokStart;
+      for (let i = 0; i < safeRanges.length; i++) {
+        const r = safeRanges[i];
+        const rStart = Math.max(tokStart, r[0]);
+        const rEnd = Math.min(tokEnd, r[1]);
+        if (rEnd <= rStart || rStart < innerCursor) continue;
+        if (rStart > innerCursor) {
+          span.appendChild(document.createTextNode(safeText.slice(innerCursor, rStart)));
+        }
+        const mark = document.createElement('mark');
+        mark.className = 'hl';
+        mark.textContent = safeText.slice(rStart, rEnd);
+        span.appendChild(mark);
+        innerCursor = rEnd;
+      }
+      if (innerCursor < tokEnd) {
+        span.appendChild(document.createTextNode(safeText.slice(innerCursor, tokEnd)));
+      }
+      frag.appendChild(span);
+      prevEnd = tokEnd;
+      wordIdx += 1;
+    }
+    if (prevEnd < safeText.length) {
+      frag.appendChild(document.createTextNode(safeText.slice(prevEnd)));
+    }
+    container.replaceChildren(frag);
+  }
+
   function renderBlankedText(container, blankedText) {
     const frag = document.createDocumentFragment();
     const parts = String(blankedText || '').split(BLANK_TOKEN);
@@ -2377,6 +2428,16 @@
       clearTimeout(appState.speechWatchdog);
       appState.speechWatchdog = null;
     }
+    if (appState.speechRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(appState.speechRafId);
+    }
+    appState.speechRafId = null;
+    if (appState.activeWordSpans && appState.activeSpokenWordIdx >= 0) {
+      const prev = appState.activeWordSpans[appState.activeSpokenWordIdx];
+      if (prev) prev.classList.remove('is-spoken-word');
+    }
+    appState.activeWordSpans = null;
+    appState.activeSpokenWordIdx = -1;
     if (appState.speechActiveBtn) {
       appState.speechActiveBtn.classList.remove('is-speaking');
       appState.speechActiveBtn = null;
@@ -2459,10 +2520,43 @@
       || null;
   }
 
-  const WORD_AUDIO_VERSION = 'v3';
+  const WORD_AUDIO_VERSION = 'v4';
+  const COLLOC_AUDIO_VERSION = 'v1';
+  const SENTENCE_AUDIO_VERSION = 'v2';
 
   function getWordAudioUrl(word) {
-    return `audio/words/${encodeURIComponent(word)}.mp3?v=${WORD_AUDIO_VERSION}`;
+    return `audio/words/${encodeURIComponent(String(word).normalize('NFC'))}.mp3?v=${WORD_AUDIO_VERSION}`;
+  }
+
+  function getCollocationAudioUrl(word) {
+    return `audio/collocations/${encodeURIComponent(String(word).normalize('NFC'))}.mp3?v=${COLLOC_AUDIO_VERSION}`;
+  }
+
+  function getSentenceAudioUrl(track, word) {
+    const safeTrack = encodeURIComponent(String(track || 'global'));
+    return `audio/sentences/${safeTrack}/${encodeURIComponent(String(word).normalize('NFC'))}.mp3?v=${SENTENCE_AUDIO_VERSION}`;
+  }
+
+  function loadSentenceTimings() {
+    if (appState.sentenceTimings) return Promise.resolve(appState.sentenceTimings);
+    if (appState.sentenceTimingsPromise) return appState.sentenceTimingsPromise;
+    if (typeof fetch !== 'function' || (typeof location !== 'undefined' && location.protocol === 'file:')) {
+      return Promise.resolve(null);
+    }
+    appState.sentenceTimingsPromise = fetch(`audio/sentences/timings.json?v=${SENTENCE_AUDIO_VERSION}`)
+      .then(resp => (resp && resp.ok ? resp.json() : null))
+      .then(data => {
+        if (data && typeof data === 'object') {
+          appState.sentenceTimings = data;
+          return data;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        appState.sentenceTimingsPromise = null;
+      });
+    return appState.sentenceTimingsPromise;
   }
 
   function getWordAudioElement() {
@@ -2684,15 +2778,58 @@
     }
   }
 
-  function speakWord(word, slow = false, onError, opts = {}) {
+  function startKaraokeSync(audio, seq, spans, timingArr) {
+    if (!audio || !spans || !timingArr || timingArr.length !== 2 * spans.length) return;
+    if (typeof requestAnimationFrame !== 'function') return;
+    if (appState.speechRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(appState.speechRafId);
+      appState.speechRafId = null;
+    }
+    appState.activeWordSpans = spans;
+    appState.activeSpokenWordIdx = -1;
+    const wordCount = spans.length;
+    const tick = () => {
+      if (seq !== appState.speechSeq || !audio || audio.paused || audio.ended) {
+        appState.speechRafId = null;
+        return;
+      }
+      const curCs = Math.round((audio.currentTime || 0) * 100);
+      let activeIdx = -1;
+      for (let i = 0; i < wordCount; i++) {
+        const startCs = timingArr[i * 2];
+        const endCs = timingArr[i * 2 + 1];
+        if (curCs >= startCs && curCs <= endCs) {
+          activeIdx = i;
+          break;
+        }
+        if (curCs < startCs) {
+          // Highlight upcoming word slightly only inside tiny inter-word gap
+          if (i > 0 && curCs >= timingArr[(i - 1) * 2]) activeIdx = i - 1;
+          break;
+        }
+      }
+      if (activeIdx !== appState.activeSpokenWordIdx) {
+        if (appState.activeSpokenWordIdx >= 0 && spans[appState.activeSpokenWordIdx]) {
+          spans[appState.activeSpokenWordIdx].classList.remove('is-spoken-word');
+        }
+        if (activeIdx >= 0 && spans[activeIdx] && spans[activeIdx].isConnected) {
+          spans[activeIdx].classList.add('is-spoken-word');
+        }
+        appState.activeSpokenWordIdx = activeIdx;
+      }
+      appState.speechRafId = requestAnimationFrame(tick);
+    };
+    appState.speechRafId = requestAnimationFrame(tick);
+  }
+
+  function playAudioClip(url, fallbackText, slow = false, onError, opts = {}) {
     const triggerBtn = (opts && opts.triggerBtn) || appState.lastAudioTriggerBtn || null;
     appState.lastAudioTriggerBtn = null;
-    const meta = getMeta(word);
     const rate = clamp(slow ? appState.prefs.slowRate : 1.0, 0.65, 1.2);
     const isAuto = Boolean(opts && opts.auto);
     const fallbackToSpeech = () => {
-      if (appState.speechAvailable) {
-        speakText(meta.ttsText || word, rate, onError, { ...opts, triggerBtn });
+      if (appState.speechAvailable && fallbackText) {
+        speakText(fallbackText, rate, onError, { ...opts, triggerBtn });
       } else if (typeof onError === 'function') {
         onError('audio-error');
       } else if (!isAuto) {
@@ -2701,9 +2838,9 @@
     };
 
     const audio = getWordAudioElement();
-    if (!audio || !word) {
+    if (!audio || !url) {
       fallbackToSpeech();
-      return;
+      return -1;
     }
 
     // Cancel any active speech/audio before starting the new clip
@@ -2711,7 +2848,7 @@
     const seq = ++appState.speechSeq;
 
     try {
-      audio.src = getWordAudioUrl(word);
+      audio.src = url;
       audio.defaultPlaybackRate = rate;
       audio.playbackRate = rate;
       if ('preservesPitch' in audio) audio.preservesPitch = true;
@@ -2725,10 +2862,17 @@
         fallbackToSpeech();
       };
 
+      const startSyncIfAvailable = () => {
+        if (opts && opts.timingWordSpans && opts.timingArray) {
+          startKaraokeSync(audio, seq, opts.timingWordSpans, opts.timingArray);
+        }
+      };
+
       audio.onplay = () => {
         if (seq !== appState.speechSeq) return;
         appState.speechUnlocked = true;
         setSpeakingButton(triggerBtn);
+        startSyncIfAvailable();
       };
       audio.onplaying = audio.onplay;
       audio.onended = () => {
@@ -2749,9 +2893,73 @@
           triggerFallback();
         });
       }
+      return seq;
     } catch (_err) {
       fallbackToSpeech();
+      return -1;
     }
+  }
+
+  function speakWord(word, slow = false, onError, opts = {}) {
+    const meta = getMeta(word);
+    return playAudioClip(
+      word ? getWordAudioUrl(word) : '',
+      meta.ttsText || word,
+      slow,
+      onError,
+      opts
+    );
+  }
+
+  function speakCollocation(word, slow = false, onError, opts = {}) {
+    const meta = getMeta(word);
+    if (!meta.collocation) return -1;
+    return playAudioClip(
+      getCollocationAudioUrl(word),
+      meta.collocation,
+      slow,
+      onError,
+      opts
+    );
+  }
+
+  function speakSentence(word, track, sentenceText, slow = false, onError, opts = {}) {
+    const safeTrack = track || 'global';
+    const sentenceEl = opts && opts.sentenceEl ? opts.sentenceEl : null;
+    const spans = sentenceEl ? Array.from(sentenceEl.querySelectorAll('.spoken-word')) : null;
+    const nfcWord = String(word || '').normalize('NFC');
+    const cachedArr = (
+      appState.sentenceTimings
+      && hasOwn(appState.sentenceTimings, safeTrack)
+      && hasOwn(appState.sentenceTimings[safeTrack], nfcWord)
+    ) ? appState.sentenceTimings[safeTrack][nfcWord] : null;
+
+    const clipOpts = { ...opts };
+    if (spans && spans.length > 0 && Array.isArray(cachedArr) && cachedArr.length === 2 * spans.length) {
+      clipOpts.timingWordSpans = spans;
+      clipOpts.timingArray = cachedArr;
+    }
+
+    const seq = playAudioClip(
+      word ? getSentenceAudioUrl(safeTrack, word) : '',
+      sentenceText,
+      slow,
+      onError,
+      clipOpts
+    );
+
+    if (!cachedArr && seq > 0 && spans && spans.length > 0) {
+      loadSentenceTimings().then(data => {
+        if (seq !== appState.speechSeq || !data) return;
+        const arr = (hasOwn(data, safeTrack) && hasOwn(data[safeTrack], nfcWord))
+          ? data[safeTrack][nfcWord]
+          : null;
+        if (Array.isArray(arr) && arr.length === 2 * spans.length && appState.audioEl && !appState.audioEl.paused) {
+          startKaraokeSync(appState.audioEl, seq, spans, arr);
+        }
+      });
+    }
+    return seq;
   }
 
   function createSpeakerSvg() {
@@ -2799,6 +3007,26 @@
         }
       }
     }, children);
+  }
+
+  function createCollocationAudioChip(word, collocation) {
+    const available = appState.audioAvailable || appState.speechAvailable;
+    const label = `Play common phrase: ${collocation} (Shift+click for slow)`;
+    return el('button', {
+      type: 'button',
+      className: 'colloc-chip colloc-audio-btn',
+      disabled: !available,
+      title: available ? label : 'Audio unavailable in this browser',
+      'aria-label': available ? label : 'Audio unavailable',
+      onClick: e => {
+        appState.lastAudioTriggerBtn = e && e.currentTarget ? e.currentTarget : null;
+        try {
+          speakCollocation(word, Boolean(e && e.shiftKey));
+        } finally {
+          appState.lastAudioTriggerBtn = null;
+        }
+      }
+    }, [createSpeakerSvg(), document.createTextNode(collocation)]);
   }
 
   /* ------------------------------------------------------------------ *
@@ -3859,9 +4087,9 @@
     ];
 
     const sentsStack = el('div', { className: 'sentences-stack' });
-    if (sGlobal) sentsStack.appendChild(createSentenceBlock('Global Example', sGlobal, word, meta));
+    if (sGlobal) sentsStack.appendChild(createSentenceBlock('Global Example', sGlobal, word, meta, 'global'));
     if (pack.sentence && pack.exampleLabel) {
-      sentsStack.appendChild(createSentenceBlock(pack.exampleLabel, pack.sentence, word, meta));
+      sentsStack.appendChild(createSentenceBlock(pack.exampleLabel, pack.sentence, word, meta, pack.themeId));
     }
     if (sGlobal || (pack.sentence && pack.exampleLabel)) bodyChildren.push(sentsStack);
 
@@ -3878,7 +4106,7 @@
       if (meta.collocation) {
         cs.appendChild(el('div', { className: 'meta-line' }, [
           el('span', { className: 'field-label', text: 'Common phrase' }),
-          el('span', { className: 'colloc-chip', text: meta.collocation })
+          createCollocationAudioChip(word, meta.collocation)
         ]));
       }
       if (meta.synonyms.length > 0) {
@@ -3918,19 +4146,19 @@
     return null;
   }
 
-  function createSentenceBlock(label, sentence, word, meta) {
+  function createSentenceBlock(label, sentence, word, meta, track = 'global') {
     const p = el('p', { className: 'sentence-text' });
-    renderHighlightedText(p, sentence, findTargetRanges(sentence, word, meta));
+    renderSpeakableSentenceText(p, sentence, findTargetRanges(sentence, word, meta));
     return el('div', { className: 'sentence-block' }, [
       el('div', { className: 'sentence-header' }, [
         el('span', { className: 'field-label', text: label }),
         createAudioBtn(
           'Listen',
-          e => speakText(sentence, e && e.shiftKey ? appState.prefs.slowRate : 1.0),
+          e => speakSentence(word, track, sentence, Boolean(e && e.shiftKey), null, { sentenceEl: p }),
           true,
-          `Play ${label} sentence for ${word} (Shift+click for slow)`,
+          `Play ${label} sentence for ${getDisplayWord(word)} (Shift+click for slow)`,
           true,
-          true
+          false
         )
       ]),
       p
@@ -4033,8 +4261,20 @@
     }
 
     const promptObj = blankRes.ok
-      ? { kind: 'sentence', blanked: blankRes.text, rawSentence: sents[chosenIdx], sentIdx: chosenIdx }
-      : { kind: 'definition', defText: getDisplayDef(word) || 'Select the word matching this entry.', rawSentence: s0 || s1, sentIdx: 0 };
+      ? {
+          kind: 'sentence',
+          blanked: blankRes.text,
+          rawSentence: sents[chosenIdx],
+          sentIdx: chosenIdx,
+          sentTrack: chosenIdx === 0 ? 'global' : pack.themeId
+        }
+      : {
+          kind: 'definition',
+          defText: getDisplayDef(word) || 'Select the word matching this entry.',
+          rawSentence: s0 || s1,
+          sentIdx: 0,
+          sentTrack: s0 ? 'global' : pack.themeId
+        };
 
     if (!appState.readOnlyProtection && (forceAdvance || appState.clozeWord !== word)) {
       const updated = { ...card, lastSentIdx: chosenIdx };
@@ -4444,6 +4684,7 @@
       el('div', { className: 'card-topbar' }, [badges, topRight])
     ];
 
+    let promptEl = null;
     const dictationAudioUnavailable = Boolean(ctx.dictation && !ctx.answered && !appState.audioAvailable && !appState.speechAvailable);
     if (ctx.dictation && !ctx.answered) {
       const slowRateStr = `${appState.prefs.slowRate.toFixed(2)}×`;
@@ -4481,10 +4722,10 @@
       }
       bodyChildren.push(el('div', { className: 'dictation-stage' }, stageChildren));
     } else {
-      const promptEl = el('p', { className: 'cloze-prompt-text' });
+      promptEl = el('p', { className: 'cloze-prompt-text' });
       if (promptObj && promptObj.kind === 'sentence') {
         if (ctx.answered) {
-          renderHighlightedText(promptEl, promptObj.rawSentence, findTargetRanges(promptObj.rawSentence, word, meta));
+          renderSpeakableSentenceText(promptEl, promptObj.rawSentence, findTargetRanges(promptObj.rawSentence, word, meta));
         } else {
           renderBlankedText(promptEl, promptObj.blanked);
         }
@@ -4636,14 +4877,21 @@
         createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${displayTarget} at normal speed (1.0×)`, true),
         createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${displayTarget} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
       ];
-      if (promptObj && promptObj.rawSentence && appState.speechAvailable) {
+      if (promptObj && promptObj.rawSentence && (appState.audioAvailable || appState.speechAvailable)) {
         audioBtns.push(createAudioBtn(
           'Sentence',
-          e => speakText(promptObj.rawSentence, e && e.shiftKey ? appState.prefs.slowRate : 1.0),
+          e => speakSentence(
+            word,
+            promptObj.sentTrack || 'global',
+            promptObj.rawSentence,
+            Boolean(e && e.shiftKey),
+            null,
+            { sentenceEl: promptEl }
+          ),
           true,
-          `Play example sentence for ${displayTarget} using device voice (Shift+click for slow)`,
+          `Play example sentence for ${displayTarget} (Shift+click for slow)`,
           false,
-          true
+          false
         ));
       }
       const fbChildren = [
@@ -4688,7 +4936,7 @@
       if (meta.ipa || meta.collocation) {
         const metaLine = el('div', { className: 'meta-line' });
         if (meta.ipa) metaLine.appendChild(el('span', { className: 'ipa-text', text: meta.ipa }));
-        if (meta.collocation) metaLine.appendChild(el('span', { className: 'colloc-chip', text: meta.collocation }));
+        if (meta.collocation) metaLine.appendChild(createCollocationAudioChip(word, meta.collocation));
         fbChildren.push(metaLine);
       }
 
@@ -4949,8 +5197,20 @@
       }
       sp.clozeOptions = options;
       sp.clozePromptObj = res.ok
-        ? { kind: 'sentence', blanked: res.text, rawSentence: sents[usedIdx], sentIdx: usedIdx }
-        : { kind: 'definition', defText: getDef(item.word), rawSentence: s0 || s1, sentIdx: 0 };
+        ? {
+            kind: 'sentence',
+            blanked: res.text,
+            rawSentence: sents[usedIdx],
+            sentIdx: usedIdx,
+            sentTrack: usedIdx === 0 ? 'global' : pack.themeId
+          }
+        : {
+            kind: 'definition',
+            defText: getDisplayDef(item.word),
+            rawSentence: s0 || s1,
+            sentIdx: 0,
+            sentTrack: s0 ? 'global' : pack.themeId
+          };
     }
   }
 
@@ -5239,6 +5499,7 @@
       const [previewS0] = getSentences(word);
       const previewSent = previewPack.sentence || previewS0;
       const previewLabel = previewPack.sentence ? (previewPack.exampleLabel || 'Everyday Example') : 'Global Example';
+      const previewTrack = previewPack.sentence ? previewPack.themeId : 'global';
       const bChildren = [
         el('div', { className: 'card-topbar' }, [
           el('div', { className: 'meta-badges' }, [
@@ -5260,12 +5521,12 @@
         el('p', { className: 'definition-text', text: previewDef })
       ];
       if (previewSent) {
-        bChildren.push(createSentenceBlock(previewLabel, previewSent, word, meta));
+        bChildren.push(createSentenceBlock(previewLabel, previewSent, word, meta, previewTrack));
       }
       if (meta.collocation) {
         bChildren.push(el('div', { className: 'meta-line' }, [
           el('span', { className: 'field-label', text: 'Common phrase' }),
-          el('span', { className: 'colloc-chip', text: meta.collocation })
+          createCollocationAudioChip(word, meta.collocation)
         ]));
       }
       const viPreview = createViSection(word, card, {
@@ -5687,6 +5948,7 @@
       ...makeShortcutRow([{ kbd: 'V' }], 'Show or hide native-language meaning on card back'),
       ...makeShortcutRow([{ kbd: 'Shift' }, { text: '+' }, { kbd: 'V' }], 'Show native-language hint in Context Quiz (caps at Hard)'),
       ...makeShortcutRow([{ kbd: 'S' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'S' }], 'Listen to word (normal / slow)'),
+      ...makeShortcutRow([{ kbd: 'C' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'C' }], 'Listen to common phrase (normal / slow)'),
       ...makeShortcutRow([{ kbd: 'A' }, { text: ' / ' }, { kbd: 'Shift' }, { text: '+' }, { kbd: 'A' }], 'Listen to example sentence (normal / slow)'),
       ...makeShortcutRow([{ kbd: '/' }], 'Search vocabulary from anywhere'),
       ...makeShortcutRow([{ kbd: 'Esc' }], 'Close settings, clear search, or hide hint')
@@ -6527,10 +6789,17 @@
       } else if (low === 's') {
         e.preventDefault();
         speakWord(word, e.shiftKey);
+      } else if (low === 'c' && appState.flipped && getMeta(word).collocation) {
+        e.preventDefault();
+        speakCollocation(word, e.shiftKey);
       } else if (low === 'a' && appState.flipped) {
         e.preventDefault();
         const [s0] = getSentences(word);
-        if (s0) speakText(s0, e.shiftKey ? appState.prefs.slowRate : 1.0);
+        if (s0) {
+          speakSentence(word, 'global', s0, e.shiftKey, null, {
+            sentenceEl: document.querySelector('#flashcardMount .sentence-text')
+          });
+        }
       } else if (appState.flipped && ['1', '2', '3', '4'].includes(key)) {
         const g = Number(key);
         if (appState.hintUsed && g >= 3) return;
@@ -6571,9 +6840,19 @@
         } else if (low === 's') {
           e.preventDefault();
           speakWord(appState.clozeWord, e.shiftKey);
+        } else if (low === 'c' && getMeta(appState.clozeWord).collocation) {
+          e.preventDefault();
+          speakCollocation(appState.clozeWord, e.shiftKey);
         } else if (low === 'a' && appState.clozePromptObj && appState.clozePromptObj.rawSentence) {
           e.preventDefault();
-          speakText(appState.clozePromptObj.rawSentence, e.shiftKey ? appState.prefs.slowRate : 1.0);
+          speakSentence(
+            appState.clozeWord,
+            appState.clozePromptObj.sentTrack || 'global',
+            appState.clozePromptObj.rawSentence,
+            e.shiftKey,
+            null,
+            { sentenceEl: document.querySelector('#clozeMount .cloze-prompt-text') }
+          );
         } else if (['1', '2', '3', '4'].includes(key)) {
           const g = Number(key);
           const ok = !appState.clozeForceWrong && appState.clozeChosen === appState.clozeWord;
@@ -6639,9 +6918,19 @@
           } else if (low === 's') {
             e.preventDefault();
             speakWord(item.word, e.shiftKey);
+          } else if (low === 'c' && getMeta(item.word).collocation) {
+            e.preventDefault();
+            speakCollocation(item.word, e.shiftKey);
           } else if (low === 'a' && sp.clozePromptObj && sp.clozePromptObj.rawSentence) {
             e.preventDefault();
-            speakText(sp.clozePromptObj.rawSentence, e.shiftKey ? appState.prefs.slowRate : 1.0);
+            speakSentence(
+              item.word,
+              sp.clozePromptObj.sentTrack || 'global',
+              sp.clozePromptObj.rawSentence,
+              e.shiftKey,
+              null,
+              { sentenceEl: document.querySelector('#sprintMount .cloze-prompt-text') }
+            );
           } else if (['1', '2', '3', '4'].includes(key)) {
             const g = Number(key);
             const ok = !sp.clozeForceWrong && sp.clozeChosen === item.word;
@@ -6677,7 +6966,14 @@
         } else if (low === 'a' && sp.currentFlipped) {
           e.preventDefault();
           const [s0] = getSentences(item.word);
-          if (s0) speakText(s0, e.shiftKey ? appState.prefs.slowRate : 1.0);
+          if (s0) {
+            speakSentence(item.word, 'global', s0, e.shiftKey, null, {
+              sentenceEl: document.querySelector('#sprintMount .sentence-text')
+            });
+          }
+        } else if (low === 'c' && sp.currentFlipped && getMeta(item.word).collocation) {
+          e.preventDefault();
+          speakCollocation(item.word, e.shiftKey);
         } else if (sp.currentFlipped && ['1', '2', '3', '4'].includes(key)) {
           const g = Number(key);
           if (sp.currentHintUsed && g >= 3) return;
@@ -6694,6 +6990,20 @@
         } else if (low === 's') {
           e.preventDefault();
           speakWord(item.word, e.shiftKey);
+        } else if (low === 'c' && getMeta(item.word).collocation) {
+          e.preventDefault();
+          speakCollocation(item.word, e.shiftKey);
+        } else if (low === 'a') {
+          const previewPack = getActiveLangPack(item.word);
+          const [previewS0] = getSentences(item.word);
+          const previewSent = previewPack.sentence || previewS0;
+          const previewTrack = previewPack.sentence ? previewPack.themeId : 'global';
+          if (previewSent) {
+            e.preventDefault();
+            speakSentence(item.word, previewTrack, previewSent, e.shiftKey, null, {
+              sentenceEl: document.querySelector('#sprintMount .sentence-text')
+            });
+          }
         } else if (low === 'v' && !e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
           const pack = getActiveLangPack(item.word);
           if (pack.hasPack && pack.gloss) {
