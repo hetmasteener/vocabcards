@@ -1218,7 +1218,7 @@
   ]);
 
   function buildDefKeywordSet(word) {
-    const def = getDef(word);
+    const def = getDisplayDef(word);
     const s = new Set();
     if (!def) return s;
     const tokens = foldVi(def).split(/[^a-z]+/);
@@ -4730,7 +4730,7 @@
           renderBlankedText(promptEl, promptObj.blanked);
         }
       } else {
-        promptEl.textContent = `Which word means: ${promptObj ? promptObj.defText : getDef(word)}`;
+        promptEl.textContent = `Which word means: ${promptObj ? promptObj.defText : getDisplayDef(word)}`;
       }
       bodyChildren.push(promptEl);
 
@@ -5552,7 +5552,7 @@
       ]);
     } else if (item.phase === 'flashcard') {
       const [s0] = getSentences(word);
-      bodyNode = buildFlashcardNode(word, meta, card, getDef(word), s0, {
+      bodyNode = buildFlashcardNode(word, meta, card, getDisplayDef(word), s0, {
         idSuffix: 'sprint-card',
         flipped: sp.currentFlipped,
         hintUsed: sp.currentHintUsed,
