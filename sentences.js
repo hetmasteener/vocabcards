@@ -1,7 +1,7 @@
 const SENTENCES = {
   "abase": [
-    "The disgraced envoy humiliated himself, choosing to abase himself before the hostile tribunal and plead desperately for leniency after the leaked treaty.",
-    "After missing the delivery deadline, a desperate junior contractor abased himself before the imperious developer in Ho Chi Minh City while embarrassed colleagues looked away."
+    "After the leaked treaty, the disgraced envoy chose to abase himself before the hostile tribunal, kneeling in public and pleading desperately for leniency.",
+    "After missing the delivery deadline, a desperate contractor abased himself before the stern developer in Ho Chi Minh City, bowing and pleading while colleagues looked away."
   ],
   "abashed": [
     "The conductor looked visibly abashed when his phone rang during the quietest movement of the cello concerto, quickly silencing it with a bowed head.",
@@ -2537,7 +2537,7 @@ const SENTENCES = {
   ],
   "kowtow": [
     "Hoping to secure a lucrative board seat, the anxious executive hurried to kowtow to senior shareholders and praise every flawed quarterly forecast.",
-    "To keep funding intact, the obsequious administrator in Đà Nẵng eagerly kowtowed to a wealthy donor, bowing low with tea while disappointed faculty watched."
+    "To keep the school's funding, the administrator in Đà Nẵng kowtowed to a wealthy donor, bowing low with tea and agreeing to every demand."
   ],
   "lachrymose": [
     "The director trimmed a lachrymose ending stuffed with violin swells so the grief would feel restrained and believable.",
@@ -4949,7 +4949,7 @@ const SENTENCES = {
   ],
   "voyeur": [
     "Critics argued that round-the-clock celebrity tracking feeds turned ordinary readers into passive voyeurs of someone else's grief.",
-    "Crouching behind louvered shutters on his Hanoi balcony, the intrusive neighbor acted like a voyeur, peering through binoculars into a grieving family's lit living room."
+    "Crouching behind louvered shutters on his Hanoi balcony, the nosy neighbor acted like a voyeur, peering through binoculars into a grieving family's lit living room."
   ],
   "waffle": [
     "Pressed on whether taxes would rise, the candidate continued to waffle through three vague pledges that answered nothing directly.",

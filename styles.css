@@ -2787,67 +2787,6 @@ kbd {
   color: var(--tone-neu-ink);
 }
 
-.confusables-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
-
-.confusables-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.confusable-chip {
-  width: 100%;
-  text-align: left;
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg-inset);
-  color: var(--ink);
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-  transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial);
-}
-
-.confusable-chip:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-.confusable-word {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 0.88rem;
-  color: var(--accent-ink);
-  white-space: nowrap;
-}
-
-.confusable-tag {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--tone-warn-soft);
-  color: var(--tone-warn-ink);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.confusable-def {
-  font-size: 0.8rem;
-  color: var(--ink-muted);
-  line-height: 1.4;
-  flex: 1 1 180px;
-  min-width: 0;
-}
-
 .dictation-meaning-clue {
   width: 100%;
   text-align: left;

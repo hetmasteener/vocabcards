@@ -8,6 +8,7 @@
 
   const DAY_MS = 86400000;
   const MIN_MS = 60000;
+  // Implementation choice (not a proven optimum; see Kim & Webb 2022, doi:10.1111/lang.12479): keep 10m 'Again' retries due in-session while excluding +1d 'Hard' cards.
   const LEARN_AHEAD_MS = 20 * MIN_MS;
   const SCHEMA_VERSION = 2;
 
@@ -307,6 +308,27 @@
     if (!isSafeKey(w) || !hasOwn(dataset.definitions, w)) return '';
     const d = dataset.definitions[w];
     return typeof d === 'string' ? d.trim() : '';
+  }
+
+  // Explicit display/grading spelling correction for the legacy typo key in words.txt.
+  // Preserves the legacy storage/asset key while teaching and grading standard orthography
+  // (Brown 1988; Jacoby & Hollingshead 1990). Kept separate from audio ttsText overrides.
+  const SPELLING_CORRECTIONS = Object.freeze({
+    meterological: 'meteorological'
+  });
+
+  function getDisplayWord(word) {
+    return (typeof word === 'string' && hasOwn(SPELLING_CORRECTIONS, word))
+      ? SPELLING_CORRECTIONS[word]
+      : String(word || '');
+  }
+
+  function getDisplayDef(word) {
+    const raw = getDef(word);
+    if (!raw || !hasOwn(SPELLING_CORRECTIONS, word)) return raw;
+    const corrected = SPELLING_CORRECTIONS[word];
+    const prefixRe = new RegExp(`^\\(standard spelling:\\s*${escapeRegExp(corrected)}\\)\\s*`, 'i');
+    return raw.replace(prefixRe, '');
   }
 
   function getSentences(w) {
@@ -844,7 +866,8 @@
     const now = Number.isFinite(opts.now) ? opts.now : Date.now();
     const mode = opts.mode || 'flashcard';
     const productive = opts.productive === true;
-    const isUnpromptedMode = mode === 'flashcard' || productive;
+    const assisted = opts.assisted === true;
+    const isUnpromptedMode = !assisted && (mode === 'flashcard' || productive);
     const hintUsed = opts.hintUsed === true;
     const r = VALID_RETENTIONS.includes(opts.desiredRetention) ? opts.desiredRetention : 0.90;
 
@@ -1343,68 +1366,6 @@
     return out;
   }
 
-  let ipaIndexCache = { wordsRef: null, length: -1, byIpa: new Map() };
-
-  function normalizeIpaKey(ipa) {
-    return String(ipa || '').replace(/[/\s.ˈˌ]+/g, '').toLowerCase();
-  }
-
-  function getIpaIndex() {
-    if (ipaIndexCache.wordsRef === dataset.words && ipaIndexCache.length === dataset.words.length) {
-      return ipaIndexCache.byIpa;
-    }
-    const byIpa = new Map();
-    for (let i = 0; i < dataset.words.length; i++) {
-      const w = dataset.words[i];
-      const key = normalizeIpaKey(getMeta(w).ipa);
-      if (!key) continue;
-      if (!byIpa.has(key)) byIpa.set(key, []);
-      byIpa.get(key).push(w);
-    }
-    ipaIndexCache = { wordsRef: dataset.words, length: dataset.words.length, byIpa };
-    return byIpa;
-  }
-
-  function findConfusableWords(word, limit = 3) {
-    if (!word || !dataset.words || dataset.words.length === 0) return [];
-    const meta = getMeta(word);
-    const targetFold = foldVi(word);
-    const targetSyns = buildSynSet(meta);
-    const ipaKey = normalizeIpaKey(meta.ipa);
-    const homophoneSet = new Set();
-
-    if (ipaKey) {
-      const sameIpa = getIpaIndex().get(ipaKey) || [];
-      for (let i = 0; i < sameIpa.length; i++) {
-        const cand = sameIpa[i];
-        if (cand !== word) homophoneSet.add(cand);
-      }
-    }
-
-    const candidates = [];
-    for (let i = 0; i < dataset.words.length; i++) {
-      const cand = dataset.words[i];
-      if (cand === word) continue;
-      const cf = foldVi(cand);
-      if (cf === targetFold) continue;
-      if (targetSyns.has(cf)) continue;
-      const cm = getMeta(cand);
-      if (buildSynSet(cm).has(targetFold)) continue;
-      const isHomophone = homophoneSet.has(cand);
-      const isSynform = !isHomophone && hasSynformConflict(word, cand);
-      if (!isHomophone && !isSynform) continue;
-      const dist = levenshtein(targetFold, cf);
-      candidates.push({ word: cand, isHomophone, dist });
-    }
-
-    candidates.sort((a, b) => {
-      if (a.isHomophone !== b.isHomophone) return a.isHomophone ? -1 : 1;
-      if (a.dist !== b.dist) return a.dist - b.dist;
-      return a.word.localeCompare(b.word);
-    });
-    return candidates.slice(0, limit);
-  }
-
   function buildClozeOptions(word, reps = 0) {
     const distractors = pickDistractors(word, reps);
     const rng = mulberry32(fnv1a32(`opts:${word}:${reps || 0}`));
@@ -1593,12 +1554,15 @@
     clozePromptObj: null,
     clozeAnswered: false,
     clozeChosen: null,
+    clozeForceWrong: false,
     clozeDraft: '',
     clozeNudge: null,
     clozeDictationSpokenWord: null,
     clozeAudioFailed: false,
     clozeHintLevel: 0,
     clozeHintUsed: false,
+    clozeAssisted: false,
+    clozeExposedBy: null,
     clozeViShown: false,
     corruptBackupNotice: false,
     // Sprint state
@@ -1852,6 +1816,7 @@
       cursor,
       done: false,
       currentHintUsed: false,
+      currentAssisted: false,
       currentHintOpen: false,
       currentFlipped: false,
       currentViOpen: false,
@@ -1860,6 +1825,7 @@
       clozePromptObj: null,
       clozeAnswered: false,
       clozeChosen: null,
+      clozeForceWrong: false,
       clozeDraft: '',
       clozeNudge: null,
       clozeHintLevel: 0
@@ -2022,7 +1988,8 @@
     for (let i = 0; i < dataset.words.length; i++) {
       const w = dataset.words[i];
       const meta = getMeta(w);
-      const def = getDef(w);
+      const displayWord = getDisplayWord(w);
+      const def = getDisplayDef(w);
       const synJoined = meta.synonyms.join(' ');
       const hiPack = getThemePackEntry(w, 'hi');
       const zhPack = getThemePackEntry(w, 'zh');
@@ -2032,11 +1999,13 @@
       const zhTip = zhPack && typeof zhPack.tip === 'string' ? zhPack.tip.trim() : '';
       out.push({
         word: w,
+        displayWord,
         def,
         vi: meta.vi,
         hi: hiGloss,
         zh: zhGloss,
-        wordF: foldVi(w),
+        wordF: foldVi(displayWord),
+        legacyWordF: displayWord !== w ? foldVi(w) : '',
         defF: foldVi(def),
         synF: foldVi(synJoined),
         colF: foldVi(meta.collocation),
@@ -2068,13 +2037,13 @@
       const tags = [];
       let matchedHi = false;
       let matchedZh = false;
-      if (row.wordF === q) {
+      if (row.wordF === q || (row.legacyWordF && row.legacyWordF === q)) {
         score = 100;
         tags.push('Word');
-      } else if (row.wordF.startsWith(q)) {
+      } else if (row.wordF.startsWith(q) || (row.legacyWordF && row.legacyWordF.startsWith(q))) {
         score = 80;
         tags.push('Word');
-      } else if (row.wordF.includes(q)) {
+      } else if (row.wordF.includes(q) || (row.legacyWordF && row.legacyWordF.includes(q))) {
         score = 60;
         tags.push('Word');
       }
@@ -2136,6 +2105,7 @@
         }
         results.push({
           word: row.word,
+          displayWord: row.displayWord || row.word,
           def: row.def,
           gloss,
           glossLang,
@@ -2873,6 +2843,9 @@
       const w = dataset.words[i];
       if (foldVi(w) === folded) return w;
     }
+    for (const [legacyKey, corrected] of Object.entries(SPELLING_CORRECTIONS)) {
+      if (foldVi(corrected) === folded && dataset.wordSet.has(legacyKey)) return legacyKey;
+    }
     return null;
   }
 
@@ -3187,13 +3160,14 @@
   }
 
   function createCopyLinkBtn(word, opts = {}) {
+    const displayWord = getDisplayWord(word);
     const labelText = opts.label || 'Copy link';
     const labelNode = el('span', { text: labelText });
     const btn = el('button', {
       type: 'button',
       className: 'copy-link-btn',
-      title: `Copy direct link to “${word}”`,
-      'aria-label': `Copy direct link to ${word}`,
+      title: `Copy direct link to “${displayWord}”`,
+      'aria-label': `Copy direct link to ${displayWord}`,
       onClick: () => {
         const deckKeep = appState.prefs.activeWordlist !== 'all' && getScopedWordSet().has(word)
           ? appState.prefs.activeWordlist
@@ -3208,8 +3182,8 @@
           if (ok) {
             btn.classList.add('is-copied');
             labelNode.textContent = 'Copied';
-            showToast(`Link copied for “${word}”.`);
-            announce(`Copied direct link for ${word}.`);
+            showToast(`Link copied for “${displayWord}”.`);
+            announce(`Copied direct link for ${displayWord}.`);
             setTimeout(() => {
               if (btn.isConnected) {
                 btn.classList.remove('is-copied');
@@ -3336,13 +3310,14 @@
           appState.queue = [word];
           appState.idx = 0;
         } else {
+          // Implementation choice (not a proven optimum; see Kim & Webb 2022, doi:10.1111/lang.12479): re-queue missed items 3 cards ahead for spaced retry.
           const insertAt = Math.min(nextQueue.length, oldIdx + 3);
           nextQueue.splice(insertAt, 0, word);
           appState.queue = nextQueue;
           appState.idx = clamp(oldIdx, 0, nextQueue.length - 1);
         }
         appState.deckComplete = false;
-        showToast(`“${word}” will return in a few cards for another try.`);
+        showToast(`“${getDisplayWord(word)}” will return in a few cards for another try.`);
         appState.flipped = false;
         appState.hintUsed = false;
         appState.hintOpen = false;
@@ -3549,13 +3524,14 @@
         reason = 'Hint used — capped at Hard';
       } else if (opts.mode === 'cloze' && !opts.productive && it.g === 4) {
         disabled = true;
-        reason = 'Easy is reserved for Cards and typed recall';
+        reason = 'Easy is reserved for unassisted Cards or Type recall';
       }
 
       const sim = applyFsrsGrade(card, it.g, {
         now,
         mode: opts.mode,
         productive: opts.productive === true,
+        assisted: opts.assisted === true,
         hintUsed: opts.hintUsed,
         desiredRetention: r
       });
@@ -3675,7 +3651,7 @@
     const word = appState.queue[appState.idx];
     const meta = getMeta(word);
     const card = getCard(word);
-    const def = getDef(word) || 'Definition unavailable for this entry.';
+    const def = getDisplayDef(word) || 'Definition unavailable for this entry.';
     const [sGlobal] = getSentences(word);
 
     counter.textContent = `${appState.idx + 1} / ${total}`;
@@ -3761,11 +3737,11 @@
             el('p', { className: 'shadow-cue', text: 'Recall the English word aloud, then reveal.' })
           ]
         : [
-            el('h2', { className: 'headword-lg', text: word }),
+            el('h2', { className: 'headword-lg', text: getDisplayWord(word) }),
             el('p', { className: 'shadow-cue', text: 'Say aloud first, then listen.' }),
             el('div', { className: 'audio-row' }, [
-              createAudioBtn('Listen', () => speakWord(word, false), false, `Play ${word} at normal speed (1.0×)`, true),
-              createAudioBtn(`Slow (${slowRateStr})`, () => speakWord(word, true), false, `Play ${word} at slow speed (${slowRateStr})`, false)
+              createAudioBtn('Listen', () => speakWord(word, false), false, `Play ${getDisplayWord(word)} at normal speed (1.0×)`, true),
+              createAudioBtn(`Slow (${slowRateStr})`, () => speakWord(word, true), false, `Play ${getDisplayWord(word)} at slow speed (${slowRateStr})`, false)
             ])
           ];
 
@@ -3807,10 +3783,11 @@
         }
 
         const hintSent = hasMatchingArt ? pack.sentence : sGlobal;
+        const displayWordForHint = getDisplayWord(word);
         if (isMeaningPrompt) {
           hintChildren.push(el('p', {
             className: 'hint-snippet',
-            text: `Starts with "${word.slice(0, 1).toUpperCase()}" · ${word.length} letters${meta.pos ? ' · ' + meta.pos : ''}`
+            text: `Starts with "${displayWordForHint.slice(0, 1).toUpperCase()}" · ${displayWordForHint.length} letters${meta.pos ? ' · ' + meta.pos : ''}`
           }));
           const blankTry = hintSent ? blankSentence(hintSent, word, meta, []) : { ok: false };
           const blankAlt = blankTry.ok ? blankTry : (sGlobal && sGlobal !== hintSent ? blankSentence(sGlobal, word, meta, []) : { ok: false });
@@ -3826,7 +3803,7 @@
         } else {
           hintChildren.push(el('p', {
             className: 'hint-snippet',
-            text: `Starts with "${word.slice(0, 1).toUpperCase()}" · ${word.length} letters${meta.pos ? ' · ' + meta.pos : ''}`
+            text: `Starts with "${displayWordForHint.slice(0, 1).toUpperCase()}" · ${displayWordForHint.length} letters${meta.pos ? ' · ' + meta.pos : ''}`
           }));
         }
         frontChildren.push(el('div', { className: 'hint-panel', id: hintPanelId }, hintChildren));
@@ -3866,7 +3843,7 @@
     const bodyChildren = [
       el('div', { className: 'back-head' }, [
         el('div', { className: 'back-head-row' }, [
-          el('h2', { className: 'headword-md', text: word }),
+          el('h2', { className: 'headword-md', text: getDisplayWord(word) }),
           el('div', { className: 'card-topbar-right' }, [
             createCopyLinkBtn(word),
             createSrsBadge(card)
@@ -3874,8 +3851,8 @@
         ]),
         el('div', { className: 'meta-line' }, [
           headBadges,
-          createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${word} at normal speed (1.0×)`, true),
-          createAudioBtn(`Slow`, () => speakWord(word, true), true, `Play ${word} slowly (${slowRateStr})`, false)
+          createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${getDisplayWord(word)} at normal speed (1.0×)`, true),
+          createAudioBtn(`Slow`, () => speakWord(word, true), true, `Play ${getDisplayWord(word)} slowly (${slowRateStr})`, false)
         ])
       ]),
       el('p', { className: 'definition-text', text: def })
@@ -3910,11 +3887,12 @@
           ...meta.synonyms.map(s => {
             const synWord = resolveWordParam(s);
             if (synWord && dataset.wordSet.has(synWord) && synWord !== word) {
-              const compact = formatCompactDef(getDef(synWord));
+              const synDisplay = getDisplayWord(synWord);
+              const compact = formatCompactDef(getDisplayDef(synWord));
               return el('button', {
                 type: 'button',
                 className: 'syn-chip is-link',
-                title: compact ? `${synWord}: ${compact}` : `Open card for ${synWord}`,
+                title: compact ? `${synDisplay}: ${compact}` : `Open card for ${synDisplay}`,
                 text: s,
                 onClick: () => jumpToWord(synWord)
               });
@@ -3924,24 +3902,6 @@
         ]));
       }
       bodyChildren.push(cs);
-    }
-
-    const confusables = findConfusableWords(word, 3);
-    if (confusables.length > 0) {
-      bodyChildren.push(el('div', { className: 'confusables-row' }, [
-        el('span', { className: 'field-label', text: "Don't confuse with" }),
-        el('div', { className: 'confusables-list' }, confusables.map(item =>
-          el('button', {
-            type: 'button',
-            className: 'confusable-chip',
-            onClick: () => jumpToWord(item.word)
-          }, [
-            el('span', { className: 'confusable-word', text: item.word }),
-            item.isHomophone ? el('span', { className: 'confusable-tag', text: 'Sounds alike' }) : null,
-            el('span', { className: 'confusable-def', text: formatCompactDef(getDef(item.word)) })
-          ])
-        ))
-      ]));
     }
 
     if (isHintUsed) {
@@ -3955,9 +3915,15 @@
     return article;
   }
 
-  function createFormNoteChip(word, meta, def) {
-    if (meta && meta.ttsText && meta.ttsText.toLowerCase() !== String(word).toLowerCase()) {
-      return el('span', { className: 'lemma-chip', text: `Standard spelling: ${meta.ttsText}` });
+  function createFormNoteChip(word, _meta, def) {
+    // Corrected typo keys already render their standard spelling as the headword.
+    if (hasOwn(SPELLING_CORRECTIONS, word)) return null;
+    // Keep standard-spelling chip strictly separate from audio ttsText overrides.
+    if (typeof def === 'string') {
+      const stdMatch = def.match(/^\(standard spelling:\s*([^)]+)\)/i);
+      if (stdMatch && stdMatch[1].trim().toLowerCase() !== String(word).toLowerCase()) {
+        return el('span', { className: 'lemma-chip', text: `Standard spelling: ${stdMatch[1].trim()}` });
+      }
     }
     const lemma = extractLemmaFromDef(def);
     if (lemma && lemma.toLowerCase() !== String(word).toLowerCase()) {
@@ -4032,7 +3998,7 @@
     saveSrs();
     recordDailyEffort('review');
     updateFilterCounts();
-    announce(`Graded ${word} as ${['', 'Again', 'Hard', 'Good', 'Easy'][effectiveGrade]}. Next review in ${formatDuration(next.due - Date.now())}.`);
+    announce(`Graded ${getDisplayWord(word)} as ${['', 'Again', 'Hard', 'Good', 'Easy'][effectiveGrade]}. Next review in ${formatDuration(next.due - Date.now())}.`);
     advanceAfterGrade(word, effectiveGrade);
     renderFlashcard();
     syncUrlState({ push: false });
@@ -4095,12 +4061,15 @@
     appState.clozePromptObj = promptObj;
     appState.clozeAnswered = false;
     appState.clozeChosen = null;
+    appState.clozeForceWrong = false;
     appState.clozeDraft = '';
     appState.clozeNudge = null;
     appState.clozeDictationSpokenWord = null;
     appState.clozeAudioFailed = false;
     appState.clozeHintLevel = 0;
     appState.clozeHintUsed = false;
+    appState.clozeAssisted = false;
+    appState.clozeExposedBy = null;
     appState.clozeViShown = false;
   }
 
@@ -4119,7 +4088,42 @@
     return getQuizFormat() === 'dictation';
   }
 
+  // Single eligibility rule shared by grade bar, confirmation, and keyboard shortcuts.
+  // Dictation ('dictation') tests sound->spelling rather than retrieval from meaning
+  // (Nation 2013; Laufer & Goldstein 2004; Webb 2009), so only unassisted Cards or
+  // first-try Type recall qualify for Easy / unprompted mastery credit.
+  function isIndependentRecallEligible(opts) {
+    if (!opts) return false;
+    if (opts.hintUsed || opts.assisted) return false;
+    if (opts.mode === 'flashcard') return true;
+    return opts.format === 'type';
+  }
+
+  function isClozeIndependentRecallEligible() {
+    return isIndependentRecallEligible({
+      mode: 'cloze',
+      format: getQuizFormat(),
+      hintUsed: appState.clozeHintUsed,
+      assisted: appState.clozeAssisted
+    });
+  }
+
+  function isSprintClozeIndependentRecallEligible(sp, item) {
+    return Boolean(sp && item) && isIndependentRecallEligible({
+      mode: 'cloze',
+      format: item.phase === 'type' ? 'type' : 'choose',
+      hintUsed: sp.currentHintUsed,
+      assisted: sp.currentAssisted
+    });
+  }
+
   function setQuizFormat(nextFmt) {
+    const prevFmt = getQuizFormat();
+    // Preserve exposure/assistance across format switches on the same unanswered question.
+    if (!appState.clozeAnswered && prevFmt === 'choose' && appState.clozeWord) {
+      appState.clozeAssisted = true;
+      if (!appState.clozeExposedBy) appState.clozeExposedBy = 'choose';
+    }
     const fmtEl = document.getElementById('quizFormat');
     if (fmtEl && ['choose', 'type', 'dictation'].includes(nextFmt)) {
       fmtEl.value = nextFmt;
@@ -4141,6 +4145,18 @@
   function isAcceptedTypedAnswer(rawValue, word, meta) {
     const answer = normalizeAnswer(rawValue);
     if (!answer) return false;
+    if (hasOwn(SPELLING_CORRECTIONS, word)) {
+      const corrected = SPELLING_CORRECTIONS[word];
+      if (answer === normalizeAnswer(corrected)) return true;
+      const accepted = [corrected, ...generateRegularInflections(corrected)];
+      if (meta && Array.isArray(meta.matchForms)) {
+        for (const mf of meta.matchForms) accepted.push(mf);
+      }
+      for (let i = 0; i < accepted.length; i++) {
+        if (answer === normalizeAnswer(accepted[i])) return true;
+      }
+      return false;
+    }
     if (answer === normalizeAnswer(word)) return true;
     const candidates = getCandidateForms(word, meta);
     for (let i = 0; i < candidates.length; i++) {
@@ -4150,7 +4166,7 @@
   }
 
   function getSafeDefinitionClue(word, meta) {
-    const rawDef = getDef(word);
+    const rawDef = getDisplayDef(word);
     if (!rawDef) return '';
     const re = buildUnicodeMatcher(getCandidateForms(word, meta));
     return re ? rawDef.replace(re, '_____') : rawDef;
@@ -4168,7 +4184,8 @@
     const norm = normalizeAnswer(trimmed);
     if (!norm) return { status: 'empty' };
 
-    const targetNorm = normalizeAnswer(word);
+    const displayWord = getDisplayWord(word);
+    const targetNorm = normalizeAnswer(displayWord);
     if (opts.dictation) {
       return norm === targetNorm ? { status: 'exact' } : { status: 'wrong' };
     }
@@ -4182,8 +4199,17 @@
       return { status: 'wrong' };
     }
 
-    const firstLetter = word.slice(0, 1).toUpperCase();
-    const cueSuffix = `(starts with “${firstLetter}”, ${word.length} letters), or click Show answer.`;
+    if (hasOwn(SPELLING_CORRECTIONS, word) && norm === normalizeAnswer(word)) {
+      return {
+        status: 'nudge',
+        kind: 'typo',
+        answer: norm,
+        message: `Almost — check your spelling of “${trimmed}” and try again.`
+      };
+    }
+
+    const firstLetter = displayWord.slice(0, 1).toUpperCase();
+    const cueSuffix = `(starts with “${firstLetter}”, ${displayWord.length} letters), or click Show answer.`;
 
     // 1. Check listed synonyms & reciprocal/overlapping synonym sets
     const targetSyns = buildSynSet(meta);
@@ -4318,19 +4344,42 @@
     counter.textContent = `Context Quiz · ${appState.idx + 1} / ${total}`;
     updateProgressBar(appState.idx + 1, total);
 
-    const dictation = isDictationQuiz();
+    const fmt = getQuizFormat();
+    const dictation = fmt === 'dictation';
+    const canPlayWord = appState.audioAvailable || appState.speechAvailable;
+    const willAutoPlayDictation = dictation && !appState.clozeAnswered && canPlayWord && appState.clozeDictationSpokenWord !== word;
+    if (!appState.clozeAnswered) {
+      if (fmt === 'choose') {
+        appState.clozeAssisted = true;
+        if (!appState.clozeExposedBy) appState.clozeExposedBy = 'choose';
+      } else if (willAutoPlayDictation) {
+        appState.clozeAssisted = true;
+        if (!appState.clozeExposedBy) appState.clozeExposedBy = 'dictation';
+      }
+    }
     const onAudioFail = () => {
       if (!appState.clozeAudioFailed) {
         appState.clozeAudioFailed = true;
         renderCloze();
       }
     };
+    const markDictationExposed = () => {
+      if (!appState.clozeAnswered) {
+        appState.clozeAssisted = true;
+        if (!appState.clozeExposedBy) appState.clozeExposedBy = 'dictation';
+      }
+    };
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
       typed: isTypedQuiz(),
       dictation,
+      productive: isClozeIndependentRecallEligible(),
+      assisted: appState.clozeAssisted,
+      exposedBy: appState.clozeExposedBy,
+      onDictationExposed: markDictationExposed,
       nudge: appState.clozeNudge,
       onNudge: nudgeObj => {
         appState.clozeNudge = nudgeObj;
+        appState.clozeHintUsed = true;
         announce(nudgeObj.message);
         renderCloze();
         const inputEl = document.getElementById('quizAnswer');
@@ -4344,11 +4393,12 @@
       onSwitchFormat: setQuizFormat,
       answered: appState.clozeAnswered,
       chosen: appState.clozeChosen,
+      forceWrong: appState.clozeForceWrong,
       hintLevel: appState.clozeHintLevel,
       hintUsed: appState.clozeHintUsed,
       viShown: appState.clozeViShown,
       isRetry: false,
-      onPick: opt => handleClozePick(opt),
+      onPick: (opt, forceWrong = false) => handleClozePick(opt, forceWrong),
       onHint: triggerClozeHint,
       onRevealVi: triggerClozeViHint,
       onToggleFeedbackVi: () => {
@@ -4359,8 +4409,7 @@
     });
 
     mount.replaceChildren(node);
-    const canPlayWord = appState.audioAvailable || appState.speechAvailable;
-    if (dictation && !appState.clozeAnswered && canPlayWord && appState.clozeDictationSpokenWord !== word) {
+    if (willAutoPlayDictation) {
       appState.clozeDictationSpokenWord = word;
       speakWord(word, false, onAudioFail, { auto: true });
     }
@@ -4427,8 +4476,8 @@
         stageChildren.push(
           el('p', { className: 'dictation-cue', text: 'Listen carefully and type the English word you hear.' }),
           el('div', { className: 'audio-row' }, [
-            createAudioBtn('Listen', () => speakWord(word, false, ctx.onAudioFail), false, 'Play word at normal speed (1.0×)', true),
-            createAudioBtn(`Slow (${slowRateStr})`, () => speakWord(word, true, ctx.onAudioFail), false, `Play word slowly (${slowRateStr})`, false)
+            createAudioBtn('Listen', () => { if (ctx.onDictationExposed) ctx.onDictationExposed(); speakWord(word, false, ctx.onAudioFail); }, false, 'Play word at normal speed (1.0×)', true),
+            createAudioBtn(`Slow (${slowRateStr})`, () => { if (ctx.onDictationExposed) ctx.onDictationExposed(); speakWord(word, true, ctx.onAudioFail); }, false, `Play word slowly (${slowRateStr})`, false)
           ])
         );
         const dictClue = getSafeDefinitionClue(word, meta);
@@ -4503,9 +4552,10 @@
         const re = buildUnicodeMatcher(getCandidateForms(word, meta));
         const maskedColloc = (meta.collocation && re) ? meta.collocation.replace(re, '_____') : '';
         const safeColloc = Boolean(maskedColloc && maskedColloc !== meta.collocation && !hasResidualLeak(maskedColloc, word, meta));
+        const hintDisplayWord = getDisplayWord(word);
         const partner = !ctx.typed && safeColloc
           ? `Phrase hint: ${maskedColloc}`
-          : `Starts with "${word.slice(0, 1).toUpperCase()}" (${word.length} letters)`;
+          : `Starts with "${hintDisplayWord.slice(0, 1).toUpperCase()}" (${hintDisplayWord.length} letters)`;
         const hintLines = [el('p', { className: 'hint-snippet', text: partner })];
         if (ctx.hintLevel >= 2 && canShowNativeHint) {
           hintLines.push(el('p', { className: 'vi-gloss' }, [
@@ -4556,11 +4606,11 @@
         });
         if (evalRes.status === 'empty') return;
         if (evalRes.status === 'exact') {
-          ctx.onPick(word);
+          ctx.onPick(word, false);
         } else if (evalRes.status === 'nudge' && typeof ctx.onNudge === 'function') {
           ctx.onNudge({ kind: evalRes.kind, answer: evalRes.answer, message: evalRes.message });
         } else {
-          ctx.onPick(trimmed);
+          ctx.onPick(trimmed, true);
         }
       } }, formChildren));
     } else if (!ctx.typed) {
@@ -4582,7 +4632,7 @@
           onClick: () => ctx.onPick(opt)
         }, [
           el('span', { className: 'choice-key', 'aria-hidden': 'true', text: String(idx + 1) }),
-          el('span', { text: opt })
+          el('span', { text: getDisplayWord(opt) })
         ]);
       }));
 
@@ -4594,17 +4644,18 @@
 
     // Elaborated corrective feedback post-response
     if (ctx.answered) {
-      const isCorrect = ctx.chosen === word;
+      const isCorrect = !ctx.forceWrong && ctx.chosen === word;
+      const displayTarget = getDisplayWord(word);
       const audioBtns = [
-        createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${word} at normal speed (1.0×)`, true),
-        createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
+        createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${displayTarget} at normal speed (1.0×)`, true),
+        createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${displayTarget} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
       ];
       if (promptObj && promptObj.rawSentence && appState.speechAvailable) {
         audioBtns.push(createAudioBtn(
           'Sentence',
           e => speakText(promptObj.rawSentence, e && e.shiftKey ? appState.prefs.slowRate : 1.0),
           true,
-          `Play example sentence for ${word} using device voice (Shift+click for slow)`,
+          `Play example sentence for ${displayTarget} using device voice (Shift+click for slow)`,
           false,
           true
         ));
@@ -4615,7 +4666,7 @@
             className: 'feedback-verdict ' + (isCorrect ? 'is-ok' : 'is-bad'),
             text: isCorrect
               ? (ctx.hintUsed ? 'Correct (hint used — capped at Hard)' : 'Correct!')
-              : ctx.typed ? `Target word: ${word}` : `Not quite — the answer is “${word}”`
+              : ctx.typed ? `Target word: ${displayTarget}` : `Not quite — the answer is “${displayTarget}”`
           }),
           el('div', { className: 'meta-line' }, audioBtns)
         ])
@@ -4626,23 +4677,26 @@
       }
       if (ctx.dictation) {
         fbChildren.push(el('p', { className: 'dictation-echo-cue', text: 'Listen and repeat the word aloud, then shadow the full sentence.' }));
+        fbChildren.push(el('p', { className: 'hint-inline-note', text: 'Dictation counts as listening and spelling practice (not unprompted recall from meaning).' }));
+      } else if (ctx.typed && ctx.assisted && !ctx.hintUsed) {
+        fbChildren.push(el('p', { className: 'hint-inline-note', text: 'Choices or audio were shown earlier on this item — counts as assisted practice (not unprompted recall).' }));
       }
       if (!ctx.typed && !isCorrect && ctx.chosen) {
         const chosenMeta = getMeta(ctx.chosen);
         fbChildren.push(el('div', { className: 'compare-grid' }, [
           el('div', { className: 'compare-box compare-wrong' }, [
             el('span', { className: 'field-label', text: 'You chose' }),
-            el('strong', { text: `${ctx.chosen}${chosenMeta.pos ? ' (' + chosenMeta.pos + ' · ' + chosenMeta.tone + ')' : ''}` }),
-            el('span', { text: getDef(ctx.chosen) || 'Definition unavailable.' })
+            el('strong', { text: `${getDisplayWord(ctx.chosen)}${chosenMeta.pos ? ' (' + chosenMeta.pos + ' · ' + chosenMeta.tone + ')' : ''}` }),
+            el('span', { text: getDisplayDef(ctx.chosen) || 'Definition unavailable.' })
           ]),
           el('div', { className: 'compare-box compare-right' }, [
             el('span', { className: 'field-label', text: 'Correct' }),
-            el('strong', { text: `${word}${meta.pos ? ' (' + meta.pos + ' · ' + meta.tone + ')' : ''}` }),
-            el('span', { text: getDef(word) || 'Definition unavailable.' })
+            el('strong', { text: `${displayTarget}${meta.pos ? ' (' + meta.pos + ' · ' + meta.tone + ')' : ''}` }),
+            el('span', { text: getDisplayDef(word) || 'Definition unavailable.' })
           ])
         ]));
       } else {
-        fbChildren.push(el('p', { className: 'definition-text', text: getDef(word) || 'Definition unavailable.' }));
+        fbChildren.push(el('p', { className: 'definition-text', text: getDisplayDef(word) || 'Definition unavailable.' }));
       }
 
       if (meta.ipa || meta.collocation) {
@@ -4661,10 +4715,11 @@
       if (viSec) fbChildren.push(viSec);
 
       const defaultG = !isCorrect ? 1 : (ctx.hintUsed ? 2 : 3);
-      const isProductive = ctx.productive !== undefined ? Boolean(ctx.productive) : Boolean(ctx.typed);
+      const isProductive = Boolean(ctx.productive);
       fbChildren.push(createGradeBar(card, {
         mode: 'cloze',
         productive: isProductive,
+        assisted: Boolean(ctx.assisted),
         hintUsed: ctx.hintUsed,
         wrongOnly: !isCorrect,
         isRetry: ctx.isRetry,
@@ -4707,16 +4762,17 @@
     renderCloze();
   }
 
-  function handleClozePick(opt) {
+  function handleClozePick(opt, forceWrong = false) {
     if (appState.clozeAnswered || !appState.clozeWord) return;
     appState.clozeNudge = null;
     appState.clozeAnswered = true;
     appState.clozeChosen = opt;
-    const isCorrect = opt === appState.clozeWord;
+    appState.clozeForceWrong = Boolean(forceWrong);
+    const isCorrect = !appState.clozeForceWrong && opt === appState.clozeWord;
     if (appState.prefs.quizAutoTts && appState.clozeWord) {
       speakWord(appState.clozeWord, false, null, { auto: true });
     }
-    announce(isCorrect ? 'Correct answer.' : `Target word: ${appState.clozeWord}.`);
+    announce(isCorrect ? 'Correct answer.' : `Target word: ${getDisplayWord(appState.clozeWord)}.`);
     renderCloze();
     syncUrlState({ push: false });
   }
@@ -4725,8 +4781,8 @@
     if (!appState.clozeAnswered || !appState.clozeWord) return;
     stopSpeech();
     const word = appState.clozeWord;
-    const isCorrect = appState.clozeChosen === word;
-    const productive = isTypedQuiz();
+    const isCorrect = !appState.clozeForceWrong && appState.clozeChosen === word;
+    const productive = isClozeIndependentRecallEligible();
     const maxG = productive ? 4 : 3;
     let g = !isCorrect ? 1 : (appState.clozeHintUsed ? Math.min(grade, 2) : Math.min(grade, maxG));
     const current = getCard(word);
@@ -4734,6 +4790,7 @@
       now: Date.now(),
       mode: 'cloze',
       productive,
+      assisted: appState.clozeAssisted,
       hintUsed: appState.clozeHintUsed,
       desiredRetention: appState.prefs.desiredRetention
     });
@@ -4779,7 +4836,7 @@
       if (c.state === 'new') {
         phase = 'preview';
       } else if (c.state === 'review' && c.s >= 7) {
-        // Graduate maturing words to alternating unprompted Flashcard recall and productive Typed recall
+        // Implementation choice (not a proven optimum; see Kim & Webb 2022, doi:10.1111/lang.12479): switch maturing reviews to alternating Flashcard and Type recall.
         phase = ((c.reps + idx) % 2 === 0) ? 'flashcard' : 'type';
       }
       return {
@@ -4801,6 +4858,7 @@
       cursor: 0,
       done: false,
       currentHintUsed: false,
+      currentAssisted: false,
       currentHintOpen: false,
       currentFlipped: false,
       currentViOpen: false,
@@ -4809,6 +4867,7 @@
       clozePromptObj: null,
       clozeAnswered: false,
       clozeChosen: null,
+      clozeForceWrong: false,
       clozeDraft: '',
       clozeNudge: null,
       clozeHintLevel: 0
@@ -4857,12 +4916,14 @@
       return;
     }
     sp.currentHintUsed = false;
+    sp.currentAssisted = false;
     sp.currentHintOpen = false;
     sp.currentFlipped = false;
     sp.currentViOpen = false;
     sp.currentLegacyExpanded = false;
     sp.clozeAnswered = false;
     sp.clozeChosen = null;
+    sp.clozeForceWrong = false;
     sp.clozeDraft = '';
     sp.clozeNudge = null;
     sp.clozeHintLevel = 0;
@@ -4912,7 +4973,13 @@
     const sp = appState.sprint;
     if (!sp || !item) return;
     const isRetry = item.firstAttemptDone;
-    const productive = opts.productive === true;
+    const assisted = Boolean(opts.assisted || sp.currentAssisted);
+    const productive = isIndependentRecallEligible({
+      mode: modeUsed,
+      format: opts.productive ? 'type' : 'choose',
+      hintUsed,
+      assisted
+    });
     const effectiveG = hintUsed ? Math.min(grade, 2) : (modeUsed === 'cloze' && !productive && grade === 4 ? 3 : grade);
     const cleanPass = effectiveG >= 3 && !hintUsed;
 
@@ -4922,7 +4989,8 @@
       const next = applyFsrsGrade(getCard(item.word), effectiveG, {
         now: Date.now(),
         mode: modeUsed,
-        productive,
+        productive: modeUsed === 'cloze' && productive,
+        assisted,
         hintUsed,
         desiredRetention: appState.prefs.desiredRetention
       });
@@ -5113,18 +5181,18 @@
           el('li', { className: 'missed-row' }, [
             el('div', { className: 'missed-info' }, [
               el('div', { className: 'missed-word' }, [
-                document.createTextNode(it.word),
+                document.createTextNode(getDisplayWord(it.word)),
                 el('span', {
                   className: 'missed-status-tag',
                   dataset: { status: it.status === 'needs_review' ? 'needs_review' : 'cleared' },
                   text: it.status === 'needs_review' ? 'Needs review' : 'Cleared'
                 })
               ]),
-              el('p', { className: 'missed-def', text: getDef(it.word) || '' })
+              el('p', { className: 'missed-def', text: getDisplayDef(it.word) || '' })
             ]),
             el('div', { className: 'meta-line' }, [
-              createAudioBtn('Listen', () => speakWord(it.word, false), true, `Play ${it.word} at normal speed`, true),
-              createAudioBtn('Slow', () => speakWord(it.word, true), true, `Play ${it.word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false),
+              createAudioBtn('Listen', () => speakWord(it.word, false), true, `Play ${getDisplayWord(it.word)} at normal speed`, true),
+              createAudioBtn('Slow', () => speakWord(it.word, true), true, `Play ${getDisplayWord(it.word)} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false),
               createCopyLinkBtn(it.word, { label: 'Link' })
             ])
           ])
@@ -5180,7 +5248,7 @@
         }
       });
       const remainingAfter = sp.queue.length - 1 - sp.cursor;
-      const previewDef = getDef(word) || 'Definition unavailable.';
+      const previewDef = getDisplayDef(word) || 'Definition unavailable.';
       const previewPack = getActiveLangPack(word);
       const [previewS0] = getSentences(word);
       const previewSent = previewPack.sentence || previewS0;
@@ -5198,10 +5266,10 @@
             el('span', { className: 'srs-badge', text: 'New Word' })
           ])
         ]),
-        el('h2', { className: 'headword-md', text: word }),
+        el('h2', { className: 'headword-md', text: getDisplayWord(word) }),
         el('div', { className: 'meta-line' }, [
-          createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${word} at normal speed (1.0×)`, true),
-          createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${word} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
+          createAudioBtn('Listen', () => speakWord(word, false), true, `Play ${getDisplayWord(word)} at normal speed (1.0×)`, true),
+          createAudioBtn('Slow', () => speakWord(word, true), true, `Play ${getDisplayWord(word)} slowly (${appState.prefs.slowRate.toFixed(2)}×)`, false)
         ]),
         el('p', { className: 'definition-text', text: previewDef })
       ];
@@ -5283,16 +5351,23 @@
       return;
     } else {
       const isTypedPhase = item.phase === 'type';
+      if (!isTypedPhase && !sp.clozeAnswered) {
+        sp.currentAssisted = true;
+      }
+      const isSprintProductive = isSprintClozeIndependentRecallEligible(sp, item);
       bodyNode = buildClozeNode(word, meta, card, sp.clozeOptions, sp.clozePromptObj, {
         idSuffix: isTypedPhase ? 'sprint-type' : 'sprint-cloze',
         typed: isTypedPhase,
-        productive: isTypedPhase,
+        productive: isSprintProductive,
+        assisted: sp.currentAssisted,
         draftValue: sp.clozeDraft || '',
         onDraftInput: v => { sp.clozeDraft = v; },
         nudge: sp.clozeNudge,
         onNudge: nudgeObj => {
           sp.clozeNudge = nudgeObj;
+          sp.currentHintUsed = true;
           announce(nudgeObj.message);
+          saveSprintState();
           renderSprint();
           const inputEl = document.getElementById('quizAnswer');
           if (inputEl) {
@@ -5303,6 +5378,7 @@
         onSwitchToChoose: isTypedPhase
           ? () => {
               item.phase = 'cloze';
+              sp.currentAssisted = true;
               sp.clozeNudge = null;
               sp.clozeDraft = '';
               saveSprintState();
@@ -5311,19 +5387,22 @@
           : null,
         answered: sp.clozeAnswered,
         chosen: sp.clozeChosen,
+        forceWrong: sp.clozeForceWrong,
         hintLevel: sp.clozeHintLevel,
         hintUsed: sp.currentHintUsed,
         viShown: sp.currentViOpen,
         isRetry: item.firstAttemptDone,
-        onPick: opt => {
+        onPick: (opt, forceWrong = false) => {
           if (sp.clozeAnswered) return;
           sp.clozeNudge = null;
           sp.clozeAnswered = true;
           sp.clozeChosen = opt;
+          sp.clozeForceWrong = Boolean(forceWrong);
+          const isOk = !sp.clozeForceWrong && opt === word;
           if (appState.prefs.quizAutoTts) {
             speakWord(word, false, null, { auto: true });
           }
-          announce(opt === word ? 'Correct answer.' : `Incorrect. The correct answer is ${word}.`);
+          announce(isOk ? 'Correct answer.' : `Incorrect. The correct answer is ${getDisplayWord(word)}.`);
           renderSprint();
         },
         onHint: () => {
@@ -5346,7 +5425,7 @@
           sp.currentViOpen = !sp.currentViOpen;
           renderSprint();
         },
-        onConfirmGrade: g => finishSprintStep(item, g, 'cloze', sp.currentHintUsed, { productive: isTypedPhase })
+        onConfirmGrade: g => finishSprintStep(item, g, 'cloze', sp.currentHintUsed, { productive: isSprintClozeIndependentRecallEligible(sp, item), assisted: sp.currentAssisted })
       });
     }
 
@@ -6091,7 +6170,7 @@
             onClick: () => jumpToWord(m.word)
           }, [
             el('div', { className: 'search-item-top' }, [
-              el('span', { className: 'search-word', text: m.word }),
+              el('span', { className: 'search-word', text: m.displayWord || m.word }),
               el('span', { className: 'search-tags' }, m.tags.map(tg => el('span', { className: 'match-tag', text: tg })))
             ]),
             el('span', { className: 'search-snippet' }, snippetChildren)
@@ -6118,7 +6197,7 @@
         appState.clozeWord = null;
         appState.clozePromptObj = null;
         saveSprintState();
-        showToast(`Switched to All Words to view “${word}”.`);
+        showToast(`Switched to All Words to view “${getDisplayWord(word)}”.`);
       }
       appState.prefs.activeFilter = 'all';
       savePrefs();
@@ -6494,7 +6573,7 @@
       } else {
         if (key === 'Enter' || key === ' ') {
           e.preventDefault();
-          const ok = appState.clozeChosen === appState.clozeWord;
+          const ok = !appState.clozeForceWrong && appState.clozeChosen === appState.clozeWord;
           confirmClozeGrade(!ok ? 1 : (appState.clozeHintUsed ? 2 : 3));
         } else if (low === 'v' && !e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
           const pack = getActiveLangPack(appState.clozeWord);
@@ -6511,10 +6590,10 @@
           speakText(appState.clozePromptObj.rawSentence, e.shiftKey ? appState.prefs.slowRate : 1.0);
         } else if (['1', '2', '3', '4'].includes(key)) {
           const g = Number(key);
-          const ok = appState.clozeChosen === appState.clozeWord;
+          const ok = !appState.clozeForceWrong && appState.clozeChosen === appState.clozeWord;
           if (!ok && g !== 1) return;
           if (appState.clozeHintUsed && g >= 3) return;
-          if (g === 4 && !isTypedQuiz()) return;
+          if (g === 4 && !isClozeIndependentRecallEligible()) return;
           e.preventDefault();
           confirmClozeGrade(g);
         }
@@ -6538,7 +6617,7 @@
               if (appState.prefs.quizAutoTts) {
                 speakWord(item.word, false, null, { auto: true });
               }
-              announce(sp.clozeChosen === item.word ? 'Correct answer.' : `Incorrect. The correct answer is ${item.word}.`);
+              announce(sp.clozeChosen === item.word ? 'Correct answer.' : `Incorrect. The correct answer is ${getDisplayWord(item.word)}.`);
               renderSprint();
             }
           } else if (low === 'h' && sp.clozeHintLevel < 1) {
@@ -6561,8 +6640,9 @@
         } else {
           if (key === 'Enter' || key === ' ') {
             e.preventDefault();
-            const ok = sp.clozeChosen === item.word;
-            finishSprintStep(item, !ok ? 1 : (sp.currentHintUsed ? 2 : 3), 'cloze', sp.currentHintUsed, { productive: isTypedPhase });
+            const ok = !sp.clozeForceWrong && sp.clozeChosen === item.word;
+            const eligible = isSprintClozeIndependentRecallEligible(sp, item);
+            finishSprintStep(item, !ok ? 1 : (sp.currentHintUsed ? 2 : 3), 'cloze', sp.currentHintUsed, { productive: eligible, assisted: sp.currentAssisted });
           } else if (low === 'v' && !e.shiftKey && hasNativeLangTheme() && appState.prefs.viMode === 'tap') {
             const pack = getActiveLangPack(item.word);
             if (pack.hasPack && pack.gloss) {
@@ -6578,12 +6658,13 @@
             speakText(sp.clozePromptObj.rawSentence, e.shiftKey ? appState.prefs.slowRate : 1.0);
           } else if (['1', '2', '3', '4'].includes(key)) {
             const g = Number(key);
-            const ok = sp.clozeChosen === item.word;
+            const ok = !sp.clozeForceWrong && sp.clozeChosen === item.word;
             if (!ok && g !== 1) return;
             if (sp.currentHintUsed && g >= 3) return;
-            if (g === 4 && !isTypedPhase) return;
+            const eligible = isSprintClozeIndependentRecallEligible(sp, item);
+            if (g === 4 && !eligible) return;
             e.preventDefault();
-            finishSprintStep(item, g, 'cloze', sp.currentHintUsed, { productive: isTypedPhase });
+            finishSprintStep(item, g, 'cloze', sp.currentHintUsed, { productive: eligible, assisted: sp.currentAssisted });
           }
         }
       } else if (item.phase === 'flashcard') {
@@ -7087,6 +7168,8 @@
       buildDeepLinkUrl,
       getMeta,
       getDef,
+      getDisplayWord,
+      getDisplayDef,
       getSentences,
       getThemePackEntry,
       getThemePackWordCount,
@@ -7114,7 +7197,8 @@
       LEARN_AHEAD_MS,
       getShape,
       pickDistractors,
-      findConfusableWords,
+      isIndependentRecallEligible,
+      isClozeIndependentRecallEligible,
       getSafeDefinitionClue,
       evaluateTypedAttempt,
       buildSmartOrder,
