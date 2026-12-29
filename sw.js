@@ -1,8 +1,8 @@
 /* vocabcards Service Worker — Offline-first app shell + lazy WebP media cache */
 'use strict';
 
-const CORE_CACHE = 'vocabcards-core-v7';
-const MEDIA_CACHE = 'vocabcards-media-v2';
+const CORE_CACHE = 'vocabcards-core-v8';
+const MEDIA_CACHE = 'vocabcards-media-v3';
 const AUDIO_CACHE = 'vocabcards-audio-v3';
 const MAX_MEDIA_ENTRIES = 320;
 const MAX_AUDIO_ENTRIES = 1300;
@@ -154,7 +154,7 @@ self.addEventListener('fetch', event => {
         const hit = await cache.match(req);
         if (hit) return hit;
         try {
-          const resp = await fetch(req);
+          const resp = await fetch(req, { cache: 'no-cache' });
           if (resp && resp.ok) {
             cache.put(req, resp.clone()).then(() => trimCache(cache, MAX_MEDIA_ENTRIES)).catch(() => {});
           }
