@@ -1085,6 +1085,37 @@ button {
   height: 100%;
   object-fit: cover;
   object-position: center;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-editorial);
+}
+
+.card-image-wrap img.is-loaded {
+  opacity: 1;
+}
+
+#clozeMount .card-image-wrap,
+.hint-panel .card-image-wrap,
+#sprintMount .card-image-wrap {
+  max-height: clamp(150px, 28vh, 240px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .card-image-wrap {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+  }
+  :root:not([data-theme="light"]) .card-image-wrap img {
+    filter: brightness(0.92) contrast(1.03);
+  }
+}
+
+:root[data-theme="dark"] .card-image-wrap {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme="dark"] .card-image-wrap img {
+  filter: brightness(0.92) contrast(1.03);
 }
 
 .card-image-wrap.legacy-crop img {
@@ -2757,3 +2788,127 @@ kbd {
   }
 }
 
+/* Research-Backed Pedagogical Improvements: Direction, Form Notes & Layout Polish */
+.stage-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.meaning-prompt-def {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.18rem, 3.3vw, 1.48rem);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+  max-width: 36ch;
+}
+
+.lemma-chip {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--tone-neu-soft);
+  border: 1px solid var(--border);
+  color: var(--tone-neu-ink);
+}
+
+.dictation-meaning-clue {
+  width: 100%;
+  text-align: left;
+}
+
+.sprint-pip[data-status="needs_review"] {
+  height: 12px;
+  background: var(--tone-warn-soft);
+  border: 1.5px dashed var(--accent);
+}
+
+.missed-status-tag {
+  display: inline-block;
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  vertical-align: middle;
+}
+
+.missed-status-tag[data-status="needs_review"] {
+  background: var(--tone-warn-soft);
+  color: var(--tone-warn-ink);
+  border: 1px dashed var(--accent);
+}
+
+.missed-status-tag[data-status="cleared"] {
+  background: var(--tone-pos-soft);
+  color: var(--tone-pos-ink);
+}
+
+/* Desktop Settings row alignment */
+@media (min-width: 601px) {
+  .modal-card {
+    width: min(100%, 560px);
+  }
+
+  .setting-row {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .setting-label-col {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .setting-select {
+    flex: 0 0 218px;
+    max-width: 218px;
+  }
+}
+
+/* Mobile polish: keep constrained images above fold and avoid 390px header subtitle truncation */
+@media (max-width: 600px) {
+  #clozeMount .card-image-wrap,
+  .hint-panel .card-image-wrap,
+  #sprintMount .card-image-wrap {
+    max-height: 180px;
+  }
+}
+
+@media (max-width: 480px) {
+  body {
+    padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
+  }
+
+  .header-inner {
+    gap: 6px;
+  }
+
+  .brand-group {
+    gap: 6px;
+  }
+
+  .brand-mark svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .brand-title {
+    font-size: 1.08rem;
+  }
+
+  .brand-sub {
+    font-size: 0.67rem;
+    letter-spacing: 0;
+  }
+
+  .header-controls {
+    gap: 4px;
+  }
+}

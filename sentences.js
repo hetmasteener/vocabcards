@@ -1,7 +1,7 @@
 const SENTENCES = {
   "abase": [
-    "The deposed envoy refused to abase himself before the hostile tribunal, standing upright despite orders to kneel and read a scripted confession.",
-    "A senior architect in HCMC refused to abase her team for a client's costly mistake, presenting the signed approval emails calmly during the review."
+    "After the leaked treaty, the disgraced diplomat chose to abase himself before the hostile court, kneeling in public and pleading desperately for mercy.",
+    "After missing the delivery deadline, a desperate contractor abased himself before the stern developer in Ho Chi Minh City, bowing and pleading while colleagues looked away."
   ],
   "abashed": [
     "The conductor looked visibly abashed when his phone rang during the quietest movement of the cello concerto, quickly silencing it with a bowed head.",
@@ -605,7 +605,7 @@ const SENTENCES = {
   ],
   "bludgeon": [
     "Opposing counsel tried to bludgeon the nervous witness into changing her timeline by repeating the same loaded question relentlessly.",
-    "Rather than trying to bludgeon junior researchers into adopting one model, the lab director in Hanoi ran side-by-side blind evaluations."
+    "Pounding a stack of binders in the Hanoi lab, the intimidating director tried to bludgeon the cornered junior researcher into endorsing his flawed conclusion."
   ],
   "bonhomie": [
     "Shared jokes over delayed flights created unexpected bonhomie among rival diplomats waiting together inside the terminal lounge.",
@@ -625,7 +625,7 @@ const SENTENCES = {
   ],
   "bowdlerize": [
     "Literature professors objected when the publisher tried to bowdlerize war letters in the textbook, arguing honesty required keeping harsh phrasing intact.",
-    "Archivists warned curators not to bowdlerize historical oral interviews, since smoothing away sharp dissent erases how families truly lived."
+    "Inside the heritage publishing archive, a strict editor used brass scissors and an ink roller to bowdlerize candid wartime passages as the dismayed historian protested."
   ],
   "bravado": [
     "Beneath the challenger's televised bravado, coaches noticed nervous pacing and rushed footwork during the final rounds of sparring.",
@@ -929,7 +929,7 @@ const SENTENCES = {
   ],
   "compunction": [
     "The unlicensed contractor collected deposits from twelve retirees and left the country without compunction once foundation excavation stalled.",
-    "Reviewers criticized developers who cleared mature boulevard shade trees without compunction simply to widen parking entrances overnight in Cần Thơ."
+    "Noticing two fragile chicks nested overhead, the foreman felt a sharp pang of compunction and lowered his saw before cutting the shaded Cần Thơ avenue tree."
   ],
   "concession": [
     "Union leaders agreed to make a concession on weekend overtime scheduling once management guaranteed multiyear funding for retraining displaced staff.",
@@ -1232,8 +1232,8 @@ const SENTENCES = {
     "During family discussions about therapy, her cousin regretted his earlier dismissive attitude once counseling noticeably steadied his sister's recovery."
   ],
   "disparage": [
-    "Mature product teams avoid tactics that disparage rivals, choosing instead to publish transparent reliability benchmarks customers can inspect.",
-    "Traditional craft elders refused to disparage modern 3D ceramic printers, viewing them as complementary tools alongside hand-thrown wheel work."
+    "Insecure executives frequently disparage rival engineering teams in public meetings instead of publishing reliable performance data customers can independently verify.",
+    "During the Bát Tràng studio visit, an impatient consultant chose to disparage the young ceramicists' prototype vase, sneering at its spiral shape beside the wheel."
   ],
   "disparate": [
     "Urban planners struggled to combine disparate datasets from private ride-share apps and paper bus schedules into one coherent transit map.",
@@ -1613,7 +1613,7 @@ const SENTENCES = {
   ],
   "expurgate": [
     "Historians criticized the publisher's decision to expurgate wartime letters, arguing that omitting bitter passages distorted the soldiers' real experience.",
-    "Archivists declined to expurgate blunt diary entries from a 1950s Saigon printer, adding contextual footnotes for classroom readers instead."
+    "At the shuttered Saigon library desk, the stern official dragged a black brush across open vintage diary pages to expurgate blunt passages before archivists objected."
   ],
   "extant": [
     "Only two copies of the seventeenth-century star atlas remain extant, both kept inside climate-controlled vaults at European libraries.",
@@ -2185,7 +2185,7 @@ const SENTENCES = {
   ],
   "immure": [
     "After losing the senate race, the former mayor chose to immure himself on a remote estate and decline every interview request for two years.",
-    "Rather than letting test anxiety immure her inside a cramped dormitory desk, Phương balanced GRE prep in Tokyo with daily morning walks and peer review groups."
+    "Consumed by exam anxiety, Phương immured herself in a shuttered study behind towering stacks of textbooks, refusing every invitation to step outside for days."
   ],
   "immutable": [
     "Developers stored signed transaction hashes inside an immutable ledger so auditors could prove historical entries had never been edited silently.",
@@ -2253,7 +2253,7 @@ const SENTENCES = {
   ],
   "importune": [
     "Aggressive lobbyists continued to importune the transportation minister every evening until aides moved all permit reviews to a recorded public portal.",
-    "Street photographers refused to importune hesitant visitors at the Huế heritage gallery once curators set clear boundaries around quiet exhibition rooms."
+    "Ignoring clear gallery boundaries, pushy photographers continued to importune an annoyed visitor outside the Huế stone courtyard, thrusting cameras and sample prints toward her face."
   ],
   "impregnable": [
     "Once historians thought the island citadel impregnable, until sonar scans revealed an unguarded shallow channel leading straight beneath its outer gate.",
@@ -2536,8 +2536,8 @@ const SENTENCES = {
     "My parents insisted it was kismet that their families moved to the same Melbourne suburb thirty years after losing touch in Hải Phòng."
   ],
   "kowtow": [
-    "The independent auditor refused to kowtow to senior executives who pressured her to soften warnings about the pension deficit.",
-    "Faculty members respected the new dean in Đà Nẵng because he would never kowtow to wealthy donors over admissions standards."
+    "Hoping to secure a top board seat, the anxious executive hurried to kowtow to senior shareholders and praise every flawed quarterly forecast.",
+    "To keep the school's funding, the administrator in Đà Nẵng kowtowed to a wealthy donor, bowing low with tea and agreeing to every demand."
   ],
   "lachrymose": [
     "The director trimmed a lachrymose ending stuffed with violin swells so the grief would feel restrained and believable.",
@@ -2685,7 +2685,7 @@ const SENTENCES = {
   ],
   "malign": [
     "Anonymous blogs sought to malign the whistleblower's motives rather than refute the laboratory data she had released.",
-    "In family gatherings, Aunt Mai never let relatives malign younger cousins who chose creative trades over conventional banking paths."
+    "Over tea at the family gathering, two spiteful older relatives whispered cruelly to malign their young cousin's artistic career while he clutched his sketchbook silently."
   ],
   "malinger": [
     "Military doctors checked records carefully to separate troops suffering genuine exhaustion from anyone trying to malinger before deployment.",
@@ -2729,7 +2729,7 @@ const SENTENCES = {
   ],
   "meddle": [
     "Investors promised to stay hands-off, yet quietly tried to meddle in product hiring within months of closing the round.",
-    "Grandmother gently reminded relatives not to meddle in how the newlyweds balanced career transfers between Đà Nẵng and Sydney."
+    "Uninvited into the Đà Nẵng apartment, nosy relatives began to meddle in the couple's relocation, rummaging through their suitcase and rearranging their moving floorplan."
   ],
   "meld": [
     "The composer managed to meld jazz percussion with classical strings so cleanly that neither style felt bolted on.",
@@ -2761,7 +2761,7 @@ const SENTENCES = {
   ],
   "mercenary": [
     "Colleagues distrusted the consultant's mercenary advice after discovering he collected commissions from both software bidders.",
-    "Rather than pursuing a mercenary flip of the family print shop in District 5, the siblings restructured it as a cooperative studio."
+    "Driven by purely mercenary motives, the broker pocketed a thick cash envelope and handed a heavy padlock to the heartbroken parents running District 5's print shop."
   ],
   "mercurial": [
     "Staff walked cautiously around the mercurial editor, never certain whether morning praise would reverse by afternoon.",
@@ -2849,7 +2849,7 @@ const SENTENCES = {
   ],
   "morbid": [
     "Tourists gathered along the barrier out of morbid curiosity after the historic wooden bridge caught fire overnight.",
-    "Rather than feeding morbid gossip about a neighbor's bankruptcy in Bình Thạnh, my mother quietly helped his daughter find tutoring work."
+    "Driven by morbid curiosity after the bridge fire, rain-soaked onlookers crowded the roped-off wooden railing, raising phones eagerly to stare at the blackened wreckage."
   ],
   "mordant": [
     "The columnist's mordant review stripped away the launch event's slogans in three brisk, devastating paragraphs.",
@@ -3173,7 +3173,7 @@ const SENTENCES = {
   ],
   "pander": [
     "Instead of debating the budget deficit, the senator chose to pander to angry voters with tax promises no accountant could verify.",
-    "When an indie director refused to pander to commercial trends in Hanoi, distributors cut the film's opening screen count in half."
+    "Chasing quick box-office buzz in Hanoi, the opportunistic director set aside thoughtful film reels to pander to the selfie crowd with flashy confetti stunts."
   ],
   "pangs": [
     "Long after resigning from the firm, the auditor still felt sudden pangs of guilt whenever news broke about the unflagged accounts.",
@@ -3421,7 +3421,7 @@ const SENTENCES = {
   ],
   "platitude": [
     "Tired of empty platitudes about teamwork, nurses interrupted the town hall to demand concrete staffing ratios and shorter double shifts.",
-    "Startup founders in Hanoi skipped vague platitudes about disruption and opened their pitch deck with verified clinic savings numbers."
+    "At the Hanoi auditorium session, the smiling executive delivered hollow platitudes before a blank cloud slide while exhausted nurses and engineers checked their watches."
   ],
   "platonic": [
     "Despite relentless tabloid speculation, the two co-stars maintained a strictly platonic friendship rooted in shared humor and mutual respect.",
@@ -3781,7 +3781,7 @@ const SENTENCES = {
   ],
   "raze": [
     "Preservationists raced into court to stop developers from moving bulldozers in to raze the historic brick rail depot.",
-    "City planners decided to renovate the flood-damaged river warehouse instead of paying to raze the structure and erase local memory."
+    "Ignoring pleas from longtime riverfront neighbors, the demolition crew brought in a yellow excavator to raze the historic timber warehouse into brick rubble and dust."
   ],
   "readily": [
     "Senior surgeons readily acknowledged the scheduling flaw and invited junior nurses to redesign morning handoff checklists.",
@@ -4229,7 +4229,7 @@ const SENTENCES = {
   ],
   "servile": [
     "Instead of honest risk warnings, the insecure chief executive surrounded himself with aides known for servile agreement.",
-    "The veteran engineer rejected a culture of servile deference, insisting junior hires challenge shaky structural assumptions aloud."
+    "Instead of warning about the lopsided tower model, two aides in Ho Chi Minh City offered servile applause while an honest engineer shook his head."
   ],
   "sham": [
     "Independent observers declared the unmonitored ballot a sham after sealed boxes arrived stuffed before polls even opened.",
@@ -4800,8 +4800,8 @@ const SENTENCES = {
     "Community credit unions in An Giang expanded microloans specifically to shield smallholder farmers from usurious informal lenders."
   ],
   "usurp": [
-    "Advisory boards cannot usurp the fiduciary duties assigned by charter to elected trustees, even during leadership transitions.",
-    "Senior engineers reminded the product manager not to usurp technical architecture choices delegated to the backend guild in Hanoi."
+    "During the leadership vacuum, the ambitious treasurer tried to usurp the board chair's authority by issuing binding budget orders without trustee approval.",
+    "During the Hanoi studio review, the overstepping manager tried to usurp the lead architect's role by taking the head chair and seizing the model."
   ],
   "utilitarian": [
     "The harbor warehouse favors utilitarian steel shelving and concrete floors built to survive heavy pallets rather than impress visitors.",
@@ -4817,7 +4817,7 @@ const SENTENCES = {
   ],
   "vainglorious": [
     "His vainglorious acceptance speech claimed sole credit for a medical trial actually driven by twelve quiet lab technicians.",
-    "Even after rapid growth in Berlin, the cofounders shunned vainglorious press tours and focused on fixing customer onboarding bugs."
+    "Under bright Ho Chi Minh City stage spotlights, the vainglorious executive spread his arms beside the trophy while sidelining the uncredited engineers who built it."
   ],
   "vanquished": [
     "Through disciplined defense and relentless counterattacks, the underdog club vanquished the reigning champions before a stunned home crowd.",
@@ -4893,7 +4893,7 @@ const SENTENCES = {
   ],
   "vindictive": [
     "HR dismissed the negative evaluation as vindictive after discovering the manager filed it hours before resigning over a disputed budget.",
-    "Instead of writing a vindictive review after his contract ended, Phong handed over clean documentation so his replacement could succeed."
+    "Out of a vindictive grudge after his contract ended, the former Saigon manager sabotaged shared files and dumped handover binders into the recycling bin."
   ],
   "virtuoso": [
     "Audiences traveled across Europe to hear the teenage virtuoso tackle Chopin's toughest etudes without a single note of sheet music.",
@@ -4949,7 +4949,7 @@ const SENTENCES = {
   ],
   "voyeur": [
     "Critics argued that round-the-clock celebrity tracking feeds turned ordinary readers into passive voyeurs of someone else's grief.",
-    "The journalist refused to sensationalize the family dispute, insisting her documentary would educate neighbors rather than indulge distant voyeurs."
+    "Crouching behind wooden shutters on his Hanoi balcony, the nosy neighbor acted like a voyeur, peering through binoculars into a grieving family's lit living room."
   ],
   "waffle": [
     "Pressed on whether taxes would rise, the candidate continued to waffle through three vague pledges that answered nothing directly.",

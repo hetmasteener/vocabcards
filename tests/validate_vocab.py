@@ -1812,6 +1812,24 @@ def main() -> int:
             if not unicode_find_all(sent, forms):
                 report.fail("target-missing", f"{word} {label}: target word/matchForms not found")
 
+        # Soft pedagogical warning: flag entries that negate the target word in BOTH s_global and s_viet
+        near_neg_re = re.compile(
+            r"\b(?:refus(?:e|es|ed|ing)|never|not|avoid(?:s|ed|ing)?|decline(?:s|d)?|instead of|rather than|without|cannot|can't|won't|wouldn't|would never|did not|didn't)\b"
+            r"(?:\s+[A-Za-zÀ-ÿ'-]+){0,4}\s*$",
+            re.IGNORECASE,
+        )
+        def _has_near_negation(sent_text: str) -> bool:
+            for s_start, _s_end, _tok in unicode_find_all(sent_text, forms):
+                prefix = sent_text[max(0, s_start - 56):s_start]
+                if near_neg_re.search(prefix):
+                    return True
+            return False
+        if _has_near_negation(s0) and _has_near_negation(s1):
+            report.warn(
+                "pedagogy",
+                f"{word}: both s_global and s_viet appear to negate the target word (prefer at least one affirmative instance)",
+            )
+
         # Vietnamese tourist cliche bans on s_viet
         for cliche in HARD_CLICHES:
             if unicode_find_all(s1, [cliche]):
