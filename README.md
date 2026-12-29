@@ -86,7 +86,7 @@ Alongside the full 1,263-word lexicon, `vocabcards` provides **5 curated, source
 
 ## Study Modes & About Page
 
-1. **`Cards` (Dual-Code Flashcards)** — headword, `POS`, stress-marked GA `IPA`, `Listen` (`1.0×`) and `Slow` (`0.75×`) speech synthesis (`S` / `Shift+S`), optional hint (`H`, caps post-flip grade at `Hard`), verified editorial illustration on card back, definition, collocation, synonyms, `Global Example` and active cultural example with `<mark class="hl">` highlighting and a single `Listen` button per sentence, inline native meaning toggle, and 4-button FSRS-6 grading (`1 Again`, `2 Hard`, `3 Good`, `4 Easy`) with plain-English status badges (`New`, `Learning`, `Due today`, `Next in 3d`, `Mastered`). Collapsible **Deck options** hold word ordering, shuffle, and artwork/theme-pack filters.
+1. **`Cards` (Dual-Code Flashcards)** — headword, `POS`, stress-marked GA `IPA`, studio-recorded `Listen` (`1.0×`) and `Slow` (`0.75×`) audio (`S` / `Shift+S`), optional hint (`H`, caps post-flip grade at `Hard`), verified editorial illustration on card back, definition, playable `Common phrase` collocation chip (`C` / `Shift+C`), synonyms, `Global Example` and active cultural example with `<mark class="hl">` highlighting, pre-recorded sentence audio with synced word highlighting (`A` / `Shift+A`), inline native meaning toggle, and 4-button FSRS-6 grading (`1 Again`, `2 Hard`, `3 Good`, `4 Easy`) with plain-English status badges (`New`, `Learning`, `Due today`, `Next in 3d`, `Mastered`). Collapsible **Deck options** hold word ordering, shuffle, and artwork/theme-pack filters.
 2. **`Context Quiz`** — alternates `Global Example` and the active cultural example (`Everyday Vietnam / India / China Example`) using a Unicode `/giu` lookbehind/lookahead blanker (`matchForms[]` + `a(n)` masking + leak assertion). Hides `tone` and L1 gloss pre-response; defaults to verified `clean` artwork only; picks 3 same-`pos`, same-`tone`, shape-aligned distractors deterministically (`FNV-1a → Mulberry32 → Fisher-Yates`). Hinting caps grading at `Hard`; `Easy` is disabled in recognition quiz questions.
 3. **`10-Word Sprint`** — FSI/DLI-inspired 10-word active session combining due reviews with spaced new words under anti-interference filtering (no synonym overlap, 4-char prefix collisions, or `Levenshtein <= 2` look-alikes). Missed, `Hard`, or hinted items return for quick in-session practice without inflating long-term FSRS stability.
 4. **`About`** — calm editorial guide explaining the three study modes (with one-click launch buttons), live Vietnamese/Hindi/Chinese/Global cultural themes, adaptive memory scheduling and rest-day streaks, dynamic upgraded artwork counts, and the full keyboard shortcut reference.
@@ -107,8 +107,9 @@ All shortcuts ignore typing inside inputs/textareas/selects, active IME composit
 | `H` | Toggle progressive hint (caps grade at `Hard`) |
 | `V` | Show/hide native meaning (Vietnamese, Hindi, or Chinese) on revealed card back or post-answer feedback |
 | `Shift+V` | Pre-answer native hint in Context Quiz (caps grade at `Hard`) |
-| `S` / `Shift+S` | Play headword TTS at `1.0×` / slow rate (`0.75×` default) |
-| `A` / `Shift+A` | Play sentence TTS at `1.0×` / slow rate |
+| `S` / `Shift+S` | Play headword audio at `1.0×` / slow rate (`0.75×` default) |
+| `C` / `Shift+C` | Play common phrase (collocation) audio at `1.0×` / slow rate |
+| `A` / `Shift+A` | Play example sentence audio at `1.0×` / slow rate |
 | `/` | Focus search (matches English, diacritic-insensitive Vietnamese, Devanagari, and Chinese glosses) |
 | `Esc` | Close modal → clear/blur search → collapse open hint |
 
@@ -213,7 +214,13 @@ vocabcards/
 │   └── themes/
 │       ├── hi/                       # 50 x India-themed 800x450 RGB WebPs
 │       └── zh/                       # 50 x China-themed 800x450 RGB WebPs
-├── scripts/build_dataset.py          # Atomic bundle + wave shard + theme_packs.js + wordlists.js builder
+├── audio/
+│   ├── words/                        # 1,263 x ElevenLabs Bella headword MP3s (44.1 kHz, 64 kbps)
+│   ├── collocations/                 # 1,263 x ElevenLabs Bella collocation MP3s (44.1 kHz, 32 kbps)
+│   └── sentences/                    # 2,626 x sentence MP3s (global, vi, hi, zh) + timings.json
+├── scripts/
+│   ├── build_dataset.py              # Atomic bundle + wave shard + theme_packs.js + wordlists.js builder
+│   └── generate_elevenlabs_audio.py  # Resumable ElevenLabs audio + timestamp generator
 ├── tests/validate_vocab.py           # Automated CI validator (--full)
 ├── export_csv.py                     # Trailing-comma-safe UTF-8-SIG CSV exporter
 ├── convert_to_webp.py                # Verify-before-backup EXIF-stripped WebP converter

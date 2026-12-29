@@ -1,11 +1,13 @@
 /* vocabcards Service Worker — Offline-first app shell + lazy WebP media cache */
 'use strict';
 
-const CORE_CACHE = 'vocabcards-core-v8';
+const CORE_CACHE = 'vocabcards-core-v9';
 const MEDIA_CACHE = 'vocabcards-media-v3';
-const AUDIO_CACHE = 'vocabcards-audio-v3';
+const AUDIO_CACHE = 'vocabcards-audio-v4';
+const EXTRA_AUDIO_CACHE = 'vocabcards-audio-extra-v1';
 const MAX_MEDIA_ENTRIES = 320;
 const MAX_AUDIO_ENTRIES = 1300;
+const MAX_EXTRA_AUDIO_ENTRIES = 600;
 
 const CORE_ASSETS = [
   './',
@@ -36,7 +38,13 @@ self.addEventListener('activate', event => {
     caches.keys()
       .then(keys => Promise.all(
         keys
-          .filter(k => k.startsWith('vocabcards-') && k !== CORE_CACHE && k !== MEDIA_CACHE && k !== AUDIO_CACHE)
+          .filter(
+            k => k.startsWith('vocabcards-')
+              && k !== CORE_CACHE
+              && k !== MEDIA_CACHE
+              && k !== AUDIO_CACHE
+              && k !== EXTRA_AUDIO_CACHE
+          )
           .map(k => caches.delete(k))
       ))
       .then(() => self.clients.claim())
@@ -121,18 +129,21 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // 2. Pre-recorded word audio (.mp3 under audio/): cache-first with iOS-safe HTTP Range (206) support
+  // 2. Pre-recorded audio (.mp3 under audio/): split headwords vs collocations/sentences so headwords never evict
   if (url.pathname.includes('/audio/') && url.pathname.endsWith('.mp3')) {
+    const isWordAudio = url.pathname.includes('/audio/words/');
+    const targetCacheName = isWordAudio ? AUDIO_CACHE : EXTRA_AUDIO_CACHE;
+    const maxEntries = isWordAudio ? MAX_AUDIO_ENTRIES : MAX_EXTRA_AUDIO_ENTRIES;
     const rangeHeader = req.headers.get('range');
     const cacheKey = new Request(url.href, { method: 'GET' });
     event.respondWith(
-      caches.open(AUDIO_CACHE).then(async cache => {
+      caches.open(targetCacheName).then(async cache => {
         let fullResp = await cache.match(cacheKey);
         if (!fullResp) {
           try {
             const netResp = await fetch(cacheKey, { cache: 'no-cache' });
             if (netResp && netResp.status === 200) {
-              cache.put(cacheKey, netResp.clone()).then(() => trimCache(cache, MAX_AUDIO_ENTRIES)).catch(() => {});
+              cache.put(cacheKey, netResp.clone()).then(() => trimCache(cache, maxEntries)).catch(() => {});
               fullResp = netResp;
             } else {
               return netResp;
@@ -142,6 +153,27 @@ self.addEventListener('fetch', event => {
           }
         }
         return rangeHeader ? buildRangeResponse(fullResp, rangeHeader) : fullResp;
+      })
+    );
+    return;
+  }
+
+  // 2B. Sentence word timings JSON: cache-first in EXTRA_AUDIO_CACHE (versioned by ?v=)
+  if (url.pathname.endsWith('/audio/sentences/timings.json')) {
+    const cacheKey = new Request(url.href, { method: 'GET' });
+    event.respondWith(
+      caches.open(EXTRA_AUDIO_CACHE).then(async cache => {
+        const hit = await cache.match(cacheKey);
+        if (hit) return hit;
+        try {
+          const resp = await fetch(cacheKey, { cache: 'no-cache' });
+          if (resp && resp.ok) {
+            cache.put(cacheKey, resp.clone()).then(() => trimCache(cache, MAX_EXTRA_AUDIO_ENTRIES)).catch(() => {});
+          }
+          return resp;
+        } catch (_err) {
+          return new Response('', { status: 504, statusText: 'Offline' });
+        }
       })
     );
     return;
