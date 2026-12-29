@@ -2354,8 +2354,10 @@
       || null;
   }
 
+  const WORD_AUDIO_VERSION = 'v3';
+
   function getWordAudioUrl(word) {
-    return `audio/words/${encodeURIComponent(word)}.mp3`;
+    return `audio/words/${encodeURIComponent(word)}.mp3?v=${WORD_AUDIO_VERSION}`;
   }
 
   function getWordAudioElement() {
