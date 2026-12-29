@@ -707,11 +707,11 @@ button {
   align-items: center;
   gap: 7px;
   max-width: 100%;
-  transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial), filter var(--dur-fast) var(--ease-editorial);
+  transition: background var(--dur-fast) var(--ease-editorial), border-color var(--dur-fast) var(--ease-editorial), box-shadow var(--dur-fast) var(--ease-editorial);
 }
 
 .active-deck-chip:hover {
-  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .active-deck-close {
@@ -830,10 +830,11 @@ button {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   overflow: hidden;
-  transition: transform var(--dur-med) var(--ease-editorial), opacity var(--dur-fast) var(--ease-editorial);
 }
 
-.study-card.is-entering {
+.study-card.is-entering > .card-front,
+.study-card.is-entering > .card-back-body,
+.study-card.is-entering > .cloze-body {
   animation: cardReveal var(--dur-med) var(--ease-editorial);
 }
 
@@ -1075,8 +1076,14 @@ button {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
+  contain: paint;
   background: var(--bg-inset);
   border-bottom: 1px solid var(--border);
+}
+
+.study-card > .card-figure:first-child .card-image-wrap {
+  border-top-left-radius: calc(var(--radius-lg) - 1px);
+  border-top-right-radius: calc(var(--radius-lg) - 1px);
 }
 
 .card-image-wrap img {
@@ -1093,6 +1100,11 @@ button {
   opacity: 1;
 }
 
+.card-image-wrap img.is-instant {
+  opacity: 1;
+  transition: none;
+}
+
 #clozeMount .card-image-wrap,
 .hint-panel .card-image-wrap,
 #sprintMount .card-image-wrap {
@@ -1101,21 +1113,31 @@ button {
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .card-image-wrap {
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
     border-bottom-color: rgba(255, 255, 255, 0.1);
   }
-  :root:not([data-theme="light"]) .card-image-wrap img {
-    filter: brightness(0.92) contrast(1.03);
+  :root:not([data-theme="light"]) .card-image-wrap::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgba(14, 16, 20, 0.10);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    pointer-events: none;
+    z-index: 1;
   }
 }
 
 :root[data-theme="dark"] .card-image-wrap {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   border-bottom-color: rgba(255, 255, 255, 0.1);
 }
 
-:root[data-theme="dark"] .card-image-wrap img {
-  filter: brightness(0.92) contrast(1.03);
+:root[data-theme="dark"] .card-image-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(14, 16, 20, 0.10);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .card-image-wrap.legacy-crop img {
@@ -1136,6 +1158,7 @@ button {
   position: absolute;
   top: 8px;
   right: 8px;
+  z-index: 2;
   font-family: var(--font-mono);
   font-size: 0.65rem;
   font-weight: 500;
@@ -1454,7 +1477,7 @@ mark.hl {
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(0.95);
+  background: var(--accent-ink);
 }
 
 .btn-secondary {
@@ -1584,7 +1607,7 @@ mark.hl {
 }
 
 .grade-btn:hover:not(:disabled) {
-  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .grade-btn.is-selected {
@@ -2554,7 +2577,9 @@ kbd {
     scroll-behavior: auto !important;
   }
 
-  .study-card.is-entering {
+  .study-card.is-entering > .card-front,
+  .study-card.is-entering > .card-back-body,
+  .study-card.is-entering > .cloze-body {
     animation: none;
   }
 

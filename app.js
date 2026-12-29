@@ -2273,6 +2273,104 @@
     return `images/${encoded}.webp`;
   }
 
+  const IMAGE_CACHE_MAX = 12;
+  const decodedImageCache = new Map();
+
+  function trimDecodedImageCache() {
+    if (decodedImageCache.size <= IMAGE_CACHE_MAX) return;
+    for (const [k, entry] of decodedImageCache) {
+      if (decodedImageCache.size <= IMAGE_CACHE_MAX) break;
+      if (entry.img && entry.img.isConnected) continue;
+      if (entry.img) {
+        entry.img.removeAttribute('src');
+      }
+      decodedImageCache.delete(k);
+    }
+  }
+
+  function getOrLoadImageEntry(url) {
+    if (!url || typeof document === 'undefined') return null;
+    if (decodedImageCache.has(url)) {
+      const existing = decodedImageCache.get(url);
+      decodedImageCache.delete(url);
+      if (existing.status !== 'error') {
+        decodedImageCache.set(url, existing);
+        return existing;
+      }
+    }
+
+    const img = document.createElement('img');
+    img.decoding = 'sync';
+
+    let settle;
+    let settled = false;
+    const entry = {
+      url,
+      img,
+      status: 'loading',
+      promise: null
+    };
+
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      entry.status = ok ? 'ready' : 'error';
+      if (!ok && decodedImageCache.get(url) === entry) {
+        decodedImageCache.delete(url);
+      }
+      if (settle) settle(ok);
+    };
+
+    entry.promise = new Promise(resolve => {
+      settle = resolve;
+    });
+
+    img.addEventListener('load', () => {
+      if (typeof img.decode === 'function') {
+        img.decode()
+          .then(() => finish(true))
+          .catch(() => finish(Boolean(img.complete && img.naturalWidth > 0)));
+      } else {
+        finish(Boolean(img.complete && img.naturalWidth > 0));
+      }
+    }, { once: true });
+
+    img.addEventListener('error', () => {
+      finish(false);
+    }, { once: true });
+
+    img.src = url;
+    if (img.complete && img.naturalWidth > 0) {
+      entry.status = 'ready';
+      settled = true;
+      entry.promise = Promise.resolve(true);
+    }
+
+    decodedImageCache.set(url, entry);
+    trimDecodedImageCache();
+    return entry;
+  }
+
+  function canPreloadImages() {
+    if (typeof document === 'undefined') return false;
+    if (typeof navigator !== 'undefined' && navigator.connection && navigator.connection.saveData) {
+      return false;
+    }
+    return true;
+  }
+
+  function preloadWordImage(word) {
+    if (!word || !canPreloadImages()) return;
+    const meta = getMeta(word);
+    const pack = getActiveLangPack(word);
+    const isThemedClean = (pack.themeId === 'hi' || pack.themeId === 'zh') && pack.hasPack && pack.cleanImg;
+    const imgKind = isThemedClean ? 'clean' : (meta.imgKind || (meta.cleanImg ? 'clean' : 'wide'));
+    // Strictly preserve PRD §4.3: never preload legacy wide/square/portrait outliers.
+    if (imgKind !== 'clean') return;
+    const url = pack.imgUrl || resolveImageUrl(word, meta);
+    getOrLoadImageEntry(url);
+  }
+
   function createSafeImageFigure(word, meta, options = {}) {
     // options: { mode: 'back' | 'frontHint' | 'cloze', revealAlt: boolean, showCaption: boolean, expandLegacy: boolean, onToggleLegacy }
     const pack = getActiveLangPack(word);
@@ -2315,10 +2413,7 @@
 
     const wrapClass = 'card-image-wrap' + (useCrop ? ' legacy-crop' : '') + (useContain ? ' contain' : '');
     const wrap = el('div', { className: wrapClass });
-    const img = document.createElement('img');
-    img.alt = options.revealAlt ? (captionText || word) : '';
-    img.decoding = 'async';
-    img.dataset.word = word;
+    const tagNode = useCrop ? el('span', { className: 'img-tag', text: 'Cropped archive art' }) : null;
 
     const seq = ++appState.renderSeq;
     const fallback = el('div', {
@@ -2329,48 +2424,61 @@
 
     const primaryUrl = pack.imgUrl || resolveImageUrl(word, meta);
     const defaultUrl = buildImageUrl(word);
-    let triedDefault = primaryUrl === defaultUrl;
 
-    img.addEventListener('load', () => {
-      if (seq !== appState.renderSeq || img.dataset.word !== word) return;
-      img.classList.add('is-loaded');
-      wrap.hidden = false;
-      fallback.hidden = true;
-    });
-    img.addEventListener('error', () => {
-      if (seq !== appState.renderSeq || img.dataset.word !== word) return;
-      if (!triedDefault) {
-        triedDefault = true;
-        img.classList.remove('is-loaded');
-        if (isThemedClean && !meta.cleanImg) {
-          const fallbackKind = meta.imgKind || 'wide';
-          if (fallbackKind === 'wide' && (options.mode !== 'back' || appState.prefs.cropBackLegacy)) {
-            wrap.classList.add('legacy-crop');
-          } else if (fallbackKind === 'square' || fallbackKind === 'portrait') {
-            if (options.mode === 'back') wrap.classList.add('contain');
-            else {
-              img.removeAttribute('src');
-              wrap.hidden = true;
-              fallback.hidden = true;
-              return;
-            }
-          }
-        }
-        img.src = defaultUrl;
+    const mountImageUrl = (url, isFallback) => {
+      const entry = getOrLoadImageEntry(url);
+      if (!entry) {
+        wrap.hidden = true;
+        fallback.hidden = false;
         return;
       }
-      img.removeAttribute('src');
-      wrap.hidden = true;
-      fallback.hidden = false;
-    });
+      const img = entry.img;
+      img.alt = options.revealAlt ? (captionText || word) : '';
+      img.dataset.word = word;
+      if (entry.status === 'ready') {
+        img.className = 'is-loaded is-instant';
+        wrap.hidden = false;
+        fallback.hidden = true;
+      } else {
+        img.className = '';
+      }
+      wrap.replaceChildren(...(tagNode ? [img, tagNode] : [img]));
 
-    img.src = primaryUrl;
-    if (img.complete && img.naturalWidth > 0) img.classList.add('is-loaded');
-    wrap.appendChild(img);
+      if (entry.status !== 'ready') {
+        entry.promise.then(ok => {
+          if (seq !== appState.renderSeq || img.dataset.word !== word || !wrap.isConnected) return;
+          if (ok) {
+            img.classList.add('is-loaded');
+            wrap.hidden = false;
+            fallback.hidden = true;
+            return;
+          }
+          if (!isFallback && defaultUrl !== primaryUrl) {
+            if (isThemedClean && !meta.cleanImg) {
+              const fallbackKind = meta.imgKind || 'wide';
+              if (fallbackKind === 'wide' && (options.mode !== 'back' || appState.prefs.cropBackLegacy)) {
+                wrap.classList.add('legacy-crop');
+              } else if (fallbackKind === 'square' || fallbackKind === 'portrait') {
+                if (options.mode === 'back') wrap.classList.add('contain');
+                else {
+                  img.remove();
+                  wrap.hidden = true;
+                  fallback.hidden = true;
+                  return;
+                }
+              }
+            }
+            mountImageUrl(defaultUrl, true);
+            return;
+          }
+          img.remove();
+          wrap.hidden = true;
+          fallback.hidden = false;
+        });
+      }
+    };
 
-    if (useCrop) {
-      wrap.appendChild(el('span', { className: 'img-tag', text: 'Cropped archive art' }));
-    }
+    mountImageUrl(primaryUrl, primaryUrl === defaultUrl);
 
     const figChildren = [wrap, fallback];
     if (options.showCaption && isClean && captionText) {
@@ -3798,6 +3906,7 @@
 
     const total = appState.queue.length;
     if (total === 0) {
+      mount.dataset.cardKey = '';
       counter.textContent = '0 / 0';
       updateProgressBar(0, 1);
       const isIllus = appState.prefs.activeFilter === 'illustrated';
@@ -3841,6 +3950,7 @@
     }
 
     if (appState.deckComplete) {
+      mount.dataset.cardKey = '';
       counter.textContent = `${total} / ${total} · Complete`;
       updateProgressBar(total, total);
       mount.replaceChildren(el('div', { className: 'empty-card' }, [
@@ -3885,9 +3995,14 @@
     counter.textContent = `${appState.idx + 1} / ${total}`;
     updateProgressBar(appState.idx + 1, total);
 
+    const nextCardKey = `flashcard:${word}:${appState.flipped ? 'back' : 'front'}:${appState.prefs.cardDirection}`;
+    const animateEnter = mount.dataset.cardKey !== nextCardKey;
+    mount.dataset.cardKey = nextCardKey;
+
     const cardEl = buildFlashcardNode(word, meta, card, def, sGlobal, {
       cardDirection: appState.prefs.cardDirection,
-      onFlip: toggleFlip
+      onFlip: toggleFlip,
+      animateEnter
     });
 
     const navRow = el('div', { className: 'nav-row' }, [
@@ -3926,6 +4041,8 @@
     }
     nodes.push(navRow);
     mount.replaceChildren(...nodes);
+    preloadWordImage(word);
+    if (appState.idx + 1 < total) preloadWordImage(appState.queue[appState.idx + 1]);
   }
 
   function buildFlashcardNode(word, meta, card, def, sGlobal, opts) {
@@ -3949,7 +4066,8 @@
 
     const pack = getActiveLangPack(word);
     const isMeaningPrompt = !isFlipped && opts.cardDirection === 'meaning';
-    const article = el('article', { className: 'study-card is-entering' });
+    const shouldAnimate = opts.animateEnter !== false;
+    const article = el('article', { className: shouldAnimate ? 'study-card is-entering' : 'study-card' });
 
     if (!isFlipped) {
       const topBadges = el('div', { className: 'meta-badges' });
@@ -4490,6 +4608,7 @@
     if (!mount || !counter) return;
 
     if (appState.queue.length === 0) {
+      mount.dataset.cardKey = '';
       counter.textContent = 'Context Quiz · 0 / 0';
       updateProgressBar(0, 1);
       const activeWl = getActiveWordlistObj();
@@ -4523,6 +4642,7 @@
     }
 
     if (appState.deckComplete) {
+      mount.dataset.cardKey = '';
       const totalDone = appState.queue.length;
       counter.textContent = `Context Quiz · ${totalDone} / ${totalDone} · Complete`;
       updateProgressBar(totalDone, totalDone);
@@ -4595,12 +4715,17 @@
         if (!appState.clozeExposedBy) appState.clozeExposedBy = 'dictation';
       }
     };
+    const nextCardKey = `cloze:${word}:${fmt}`;
+    const animateEnter = mount.dataset.cardKey !== nextCardKey;
+    mount.dataset.cardKey = nextCardKey;
+
     const node = buildClozeNode(word, meta, card, appState.clozeOptions, appState.clozePromptObj, {
       typed: isTypedQuiz(),
       dictation,
       productive: isClozeIndependentRecallEligible(),
       assisted: appState.clozeAssisted,
       exposedBy: appState.clozeExposedBy,
+      animateEnter,
       onDictationExposed: markDictationExposed,
       nudge: appState.clozeNudge,
       onNudge: nudgeObj => {
@@ -4635,6 +4760,8 @@
     });
 
     mount.replaceChildren(node);
+    preloadWordImage(word);
+    if (appState.idx + 1 < total) preloadWordImage(appState.queue[appState.idx + 1]);
     if (willAutoPlayDictation) {
       appState.clozeDictationSpokenWord = word;
       speakWord(word, false, onAudioFail, { auto: true });
@@ -4644,7 +4771,8 @@
   function buildClozeNode(word, meta, card, options, promptObj, ctx) {
     const idSuffix = ctx.idSuffix || 'cloze';
     const pack = getActiveLangPack(word);
-    const article = el('article', { className: 'study-card is-entering' });
+    const shouldAnimate = ctx.animateEnter !== false;
+    const article = el('article', { className: shouldAnimate ? 'study-card is-entering' : 'study-card' });
 
     // Pre-answer illustration only when it actually matches the active cultural sentence prompt
     const matchesCulturalArt = Boolean(promptObj && promptObj.kind === 'sentence' && promptObj.sentIdx === 1 && pack.sentence);
@@ -5340,6 +5468,7 @@
     if (rail) rail.hidden = (appState.prefs.studyMode === 'about' || (appState.prefs.studyMode === 'sprint' && !appState.sprint));
 
     if (!appState.sprint) {
+      mount.dataset.cardKey = '';
       const previewCounts = computeFilterCounts();
       const activeWl = getActiveWordlistObj();
       const deckPicker = createSprintDeckSelect();
@@ -5394,6 +5523,7 @@
     }));
 
     if (sp.done) {
+      mount.dataset.cardKey = '';
       const firstTry = sp.items.filter(it => it.firstTryClean).length;
       const pct = sp.items.length > 0 ? Math.round((firstTry / sp.items.length) * 100) : 0;
       const returnSoon = sp.items.filter(it => it.dueSoon).length;
@@ -5459,6 +5589,11 @@
     const word = item.word;
     const meta = getMeta(word);
     const card = getCard(word);
+    const nextSprintItem = (sp.cursor + 1 < sp.queue.length) ? sp.items[sp.queue[sp.cursor + 1]] : null;
+    const nextSprintWord = nextSprintItem ? nextSprintItem.word : null;
+    const nextCardKey = `sprint:${sp.cursor}:${word}:${item.phase}:${item.phase === 'flashcard' ? (sp.currentFlipped ? 'back' : 'front') : 'q'}`;
+    const animateEnter = mount.dataset.cardKey !== nextCardKey;
+    mount.dataset.cardKey = nextCardKey;
     const slotLabel = item.firstAttemptDone
       ? `Quick retry ${item.retries}/2 (practice round)`
       : `Cleared ${clearedCount} / ${sp.items.length}`;
@@ -5546,7 +5681,7 @@
         text: remainingAfter > 0 ? 'Got it — Quiz in a few cards →' : 'Quiz This Word →',
         onClick: () => advanceSprintPreview(item)
       }));
-      bodyNode = el('article', { className: 'study-card is-entering' }, [
+      bodyNode = el('article', { className: animateEnter ? 'study-card is-entering' : 'study-card' }, [
         fig,
         el('div', { className: 'card-back-body' }, bChildren)
       ]);
@@ -5559,6 +5694,7 @@
         hintOpen: sp.currentHintOpen,
         viRevealed: sp.currentViOpen,
         legacyBackExpanded: sp.currentLegacyExpanded,
+        animateEnter,
         onFlip: () => {
           stopSpeech();
           sp.currentFlipped = !sp.currentFlipped;
@@ -5595,6 +5731,8 @@
         : null;
 
       mount.replaceChildren(header, bodyNode, ...(gradeWrap ? [gradeWrap] : []));
+      preloadWordImage(word);
+      if (nextSprintWord) preloadWordImage(nextSprintWord);
       return;
     } else {
       const isTypedPhase = item.phase === 'type';
@@ -5607,6 +5745,7 @@
         typed: isTypedPhase,
         productive: isSprintProductive,
         assisted: sp.currentAssisted,
+        animateEnter,
         draftValue: sp.clozeDraft || '',
         onDraftInput: v => { sp.clozeDraft = v; },
         nudge: sp.clozeNudge,
@@ -5677,6 +5816,8 @@
     }
 
     mount.replaceChildren(header, bodyNode);
+    preloadWordImage(word);
+    if (nextSprintWord) preloadWordImage(nextSprintWord);
   }
 
   /* ------------------------------------------------------------------ *
