@@ -3,7 +3,7 @@
 
 const CORE_CACHE = 'vocabcards-core-v6';
 const MEDIA_CACHE = 'vocabcards-media-v2';
-const AUDIO_CACHE = 'vocabcards-audio-v1';
+const AUDIO_CACHE = 'vocabcards-audio-v2';
 const MAX_MEDIA_ENTRIES = 320;
 const MAX_AUDIO_ENTRIES = 1300;
 
