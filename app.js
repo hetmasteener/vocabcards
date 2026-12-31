@@ -7167,7 +7167,50 @@
    * 20. Event Wiring, Cross-Tab Sync & Boot                            *
    * ------------------------------------------------------------------ */
 
+  function goHome() {
+    const prevWord = appState.prefs.studyMode === 'flashcard'
+      ? (appState.queue[appState.idx] || null)
+      : null;
+    stopSpeech();
+    if (appState.prefs.activeWordlist !== 'all') {
+      appState.prefs.activeWordlist = 'all';
+      appState.sprint = null;
+      appState.clozeWord = null;
+      appState.clozePromptObj = null;
+      saveSprintState();
+    }
+    appState.prefs.activeFilter = 'all';
+    appState.usingShuffle = false;
+    appState.flipped = false;
+    appState.hintUsed = false;
+    appState.hintOpen = false;
+    appState.viRevealed = false;
+    appState.legacyBackExpanded = false;
+    appState.sessionRequeues = {};
+    if (appState.prefs.orderMode === 'smart') {
+      appState.sessionOrderSeed = randomUint32();
+    }
+    savePrefs();
+    rebuildQueue(true);
+    if (appState.prefs.orderMode === 'smart' && prevWord && appState.queue.length > 1 && appState.queue[0] === prevWord) {
+      const swapIdx = 1 + (randomUint32() % (appState.queue.length - 1));
+      const tmp = appState.queue[0];
+      appState.queue[0] = appState.queue[swapIdx];
+      appState.queue[swapIdx] = tmp;
+    }
+    updateFilterCounts();
+    setMode('flashcard');
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }
+
   function wireEvents() {
+    document.getElementById('brandHomeLink')?.addEventListener('click', e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      goHome();
+    });
     document.getElementById('quizFormat')?.addEventListener('change', e => {
       setQuizFormat(e.target.value);
     });

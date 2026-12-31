@@ -254,6 +254,10 @@ button {
   gap: 9px;
   min-width: 0;
   padding-bottom: 10px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-md);
 }
 
 .brand-mark {
@@ -272,6 +276,16 @@ button {
   letter-spacing: -0.025em;
   line-height: 1.05;
   color: var(--ink);
+  transition: color var(--dur-fast) var(--ease-editorial);
+}
+
+.brand-group:hover .brand-title {
+  color: var(--accent-ink);
+}
+
+.brand-group:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
 .brand-sub {
