@@ -1,7 +1,7 @@
 /* vocabcards Service Worker — Offline-first app shell + lazy WebP media cache */
 'use strict';
 
-const CORE_CACHE = 'vocabcards-core-v11';
+const CORE_CACHE = 'vocabcards-core-v12';
 const MEDIA_CACHE = 'vocabcards-media-v3';
 const AUDIO_CACHE = 'vocabcards-audio-v4';
 const EXTRA_AUDIO_CACHE = 'vocabcards-audio-extra-v2';
