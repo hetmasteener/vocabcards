@@ -661,6 +661,15 @@
     return out;
   }
 
+  function randomUint32() {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      return buf[0] >>> 0;
+    }
+    return ((Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0);
+  }
+
   function foldVi(s) {
     if (typeof s !== 'string') return '';
     return s
@@ -1377,6 +1386,10 @@
    * ------------------------------------------------------------------ */
 
   function buildSmartOrder(words, seed = 0) {
+    if (!Array.isArray(words) || words.length <= 1) {
+      return Array.isArray(words) ? words.slice() : [];
+    }
+    const rng = mulberry32(fnv1a32(`smart:${seed}`));
     const buckets = new Map();
     for (let i = 0; i < words.length; i++) {
       const w = words[i];
@@ -1387,26 +1400,17 @@
     }
 
     const keys = Array.from(buckets.keys()).sort();
-    for (const k of keys) {
-      const arr = buckets.get(k);
-      arr.sort((a, b) => fnv1a32(`${seed}:${a}`) - fnv1a32(`${seed}:${b}`));
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      buckets.set(k, shuffleDeterministic(buckets.get(k), rng));
     }
 
-    // Spread letter buckets deterministically across the alphabet
-    const stride = keys.length > 7 ? 7 : (keys.length > 3 ? 3 : 1);
-    const orderedKeys = [];
-    const visited = new Set();
-    let idx = fnv1a32(`start:${seed}`) % (keys.length || 1);
-    while (orderedKeys.length < keys.length) {
-      let step = 0;
-      while (visited.has(keys[idx]) && step < keys.length) {
-        idx = (idx + 1) % keys.length;
-        step += 1;
-      }
-      visited.add(keys[idx]);
-      orderedKeys.push(keys[idx]);
-      idx = (idx + stride) % keys.length;
-    }
+    // Pick starting letter bucket weighted by bucket size so every word has equal chance first
+    const startWord = words[Math.floor(rng() * words.length)];
+    const startFold = foldVi(startWord);
+    const startKey = /^[a-z]/.test(startFold) ? startFold[0] : '#';
+    const otherKeys = shuffleDeterministic(keys.filter(k => k !== startKey), rng);
+    const orderedKeys = buckets.has(startKey) ? [startKey, ...otherKeys] : otherKeys;
 
     const out = [];
     let round = 0;
@@ -1546,6 +1550,7 @@
     viRevealed: false,
     legacyBackExpanded: false,
     sessionRequeues: {},
+    sessionOrderSeed: randomUint32(),
     shuffleSeed: 0,
     usingShuffle: false,
     // Cloze state
@@ -3335,7 +3340,8 @@
     if (typeof window === 'undefined' || !window.history || !window.location) return;
     if (window.location.protocol === 'file:') return;
     try {
-      const nextUrl = buildDeepLinkUrl(opts.overrides || {});
+      const overrides = { omitWord: true, ...(opts.overrides || {}) };
+      const nextUrl = buildDeepLinkUrl(overrides);
       if (nextUrl === window.location.href) return;
       if (opts.push && typeof window.history.pushState === 'function') {
         window.history.pushState({ mode: appState.prefs.studyMode }, '', nextUrl);
@@ -3579,7 +3585,7 @@
 
   function orderWordList(list) {
     if (appState.prefs.orderMode === 'smart') {
-      return buildSmartOrder(list, 0);
+      return buildSmartOrder(list, appState.sessionOrderSeed);
     }
     return list.slice();
   }
@@ -5183,7 +5189,7 @@
   function startNewSprint() {
     stopSpeech();
     const nextCount = appState.sprintCount + 1;
-    const words = selectSprintWords(appState.srs.cards, nextCount, Date.now());
+    const words = selectSprintWords(appState.srs.cards, randomUint32(), Date.now());
     if (words.length === 0) {
       showToast('No words available in this deck to start a sprint.');
       appState.sprint = null;
@@ -7235,10 +7241,25 @@
     });
 
     document.getElementById('shuffleBtn')?.addEventListener('click', () => {
-      appState.shuffleSeed += 1;
+      const prevWord = appState.prefs.studyMode === 'cloze'
+        ? appState.clozeWord
+        : (appState.queue[appState.idx] || null);
+      stopSpeech();
+      appState.shuffleSeed = randomUint32();
       appState.usingShuffle = true;
+      appState.flipped = false;
+      appState.hintUsed = false;
+      appState.hintOpen = false;
+      appState.viRevealed = false;
+      appState.legacyBackExpanded = false;
       appState.sessionRequeues = {};
       rebuildQueue(true);
+      if (prevWord && appState.queue.length > 1 && appState.queue[0] === prevWord) {
+        const swapIdx = 1 + (randomUint32() % (appState.queue.length - 1));
+        const tmp = appState.queue[0];
+        appState.queue[0] = appState.queue[swapIdx];
+        appState.queue[swapIdx] = tmp;
+      }
       if (appState.prefs.studyMode === 'cloze') prepareClozeQuestion(pickNextClozeWord());
       showToast('Deck shuffled.');
       renderActiveMode();
@@ -7310,6 +7331,9 @@
     });
     document.getElementById('prefOrder')?.addEventListener('change', e => {
       appState.prefs.orderMode = VALID_ORDERS.has(e.target.value) ? e.target.value : 'smart';
+      if (appState.prefs.orderMode === 'smart') {
+        appState.sessionOrderSeed = randomUint32();
+      }
       appState.usingShuffle = false;
       appState.sessionRequeues = {};
       savePrefs();
@@ -7505,7 +7529,12 @@
           populateWordlistSelect();
           if (appState.initialDeepLink && appState.initialDeepLink.hasAny) {
             applyDeepLink(appState.initialDeepLink);
-            syncUrlState({ push: false });
+            syncUrlState({
+              push: false,
+              overrides: appState.initialDeepLink.word
+                ? { omitWord: false, word: appState.initialDeepLink.word }
+                : {}
+            });
           } else {
             rebuildQueue(true);
             updateFilterCounts();
@@ -7564,6 +7593,7 @@
     loadAllState();
     buildFoldedIndex();
     populateWordlistSelect();
+    appState.sessionOrderSeed = randomUint32();
     rebuildQueue(true);
     applyTheme();
     updateStreakUI();
@@ -7578,7 +7608,12 @@
 
     if (initialLink.hasAny) {
       applyDeepLink(initialLink);
-      syncUrlState({ push: false });
+      syncUrlState({
+        push: false,
+        overrides: initialLink.word
+          ? { omitWord: false, word: initialLink.word }
+          : {}
+      });
     } else {
       setMode(appState.prefs.studyMode, { replaceUrl: true });
     }
